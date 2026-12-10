@@ -56,6 +56,8 @@ ruleTester.run("prefer-declaration-type", rule, {
 		"let map = /** @type {{ a: string | null }} */ (null);",
 		// The `|` belongs to the string literal type, not a union
 		"const value = /** @type {'a|string|b'} */ ('x');",
+		// eslint-disable-next-line no-template-curly-in-string
+		"const value = /** @type {`prefix${`a|string|b`}`} */ ('x');",
 		// The type is a newline; the value is a backslash and `n`
 		"const value = /** @type {'\\n'} */ (\"\\\\n\");",
 		"const value = /** @type {'\\n'} */ (`\\\\n`);",
