@@ -188,12 +188,17 @@ async function getTypescriptJSDocRecommendedConfig() {
 								"JsdocTag[tag=/^(property|param)$/][name=/[\\[\\]]/]",
 								// No `?` type
 								"JsdocTypeUnknown",
+								// `T | null` instead of `?T` / `T?`, `T` instead of `!T`; a tuple's
+								// `[A, B?]` is TypeScript's optional element, so it stays
+								"JsdocTypeNullable[meta.position=prefix]",
+								"JsdocTypeNullable[meta.position=suffix]:not(JsdocTypeTuple > JsdocTypeNullable)",
+								"JsdocTypeNotNullable",
 								// No `Object`
 								"JsdocTag[tag!=/^(typedef|template|param)$/]:has(JsdocTypeName[value=/^(Object|object)$/])",
 								"JsdocTag[tag=typedef][parsedType.type!=JsdocTypeName]:has(JsdocTypeName[value=/^(Object|object)$/])",
 							].join(", ")})`,
 							message:
-								"Please use TypeScript syntax: `(a: string) => number` for functions, `{string=}` instead of `[arg]` for optional properties and parameters, `unknown`/`any` (or `EXPECTED_ANY`) instead of `?`, and object types such as `{ property: number }` (or `EXPECTED_OBJECT`) instead of `Object`/`object`",
+								"Please use TypeScript syntax: `(a: string) => number` for functions, `{string=}` instead of `[arg]` for optional properties and parameters, `unknown`/`any` (or `EXPECTED_ANY`) instead of `?`, `T | null` instead of `?T` and `T` instead of `!T`, and object types such as `{ property: number }` (or `EXPECTED_OBJECT`) instead of `Object`/`object`",
 						},
 					],
 				},
