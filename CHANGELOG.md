@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.3.0
+
+### Minor Changes
+
+- Add `webpack/prefer-declaration-type`: type a variable on its declaration, not by casting its initializer. (by [@alexander-akait](https://github.com/alexander-akait) in [#255](https://github.com/webpack/eslint-config-webpack/pull/255))
+
 ## 5.2.0
 
 ### Minor Changes
