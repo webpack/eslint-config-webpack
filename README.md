@@ -97,16 +97,23 @@ export default defineConfig([
 ]);
 ```
 
+### JSDoc types
+
+Every recommended config checks where a variable's JSDoc type is written, with or without `typescript` installed:
+
+| Rule                              | What it checks                                                                                                                                                                                                                                                                                                                   |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `webpack/prefer-declaration-type` | `/** @type {Map \| null} */ let map = null;` instead of `let map = /** @type {Map \| null} */ (null);` (autofixable). Only casts of `null`, `undefined`, other literals and `[]` that the type already accepts are reported, and not a `let` a nested function assigns, which TypeScript would keep narrowed to the initializer. |
+
 ### JSDoc `@import` tags
 
-When `typescript` is installed, the `typescript/jsdoc` config of every recommended config checks JSDoc type imports and where a variable's type is written:
+When `typescript` is installed, the `typescript/jsdoc` config of every recommended config checks JSDoc type imports:
 
 | Rule                              | What it checks                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `webpack/prefer-import-tag`       | `/** @import { Node } from "estree" */` instead of a `@typedef` that only aliases an `import()`, like `{import("estree").Node} Node` (autofixable). With `{ extension: "always" }` (set in `typescript/jsdoc`), a relative `@import` path also names its file with the extension: `"./Foo.js"`, not `"./Foo"`. With `{ inline: true }`, every `import()` in a JSDoc type is reported and the fix moves them all to `@import` tags; `{ typedefs: false }` leaves `@typedef` tags alone, for a module whose typedefs are its exports. |
 | `webpack/no-duplicate-import-tag` | One `@import` per module in a file.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `webpack/no-unused-import-tag`    | Every `@import` binding is referenced (autofixable).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `webpack/prefer-declaration-type` | `/** @type {Map \| null} */ let map = null;` instead of `let map = /** @type {Map \| null} */ (null);` (autofixable). Only casts of `null`, `undefined`, other literals and `[]` that the type already accepts are reported, and not a `let` a nested function assigns, which TypeScript would keep narrowed to the initializer.                                                                                                                                                                                                    |
 
 ### Performance
 
@@ -205,7 +212,7 @@ export default defineConfig([
 
 | Config             | Files                      | What it checks                                                                                                                                                                                                     |
 | ------------------ | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `webpack/special`  | source files               | `webpack/require-license-comment` — every file opens with the MIT license header.                                                                                                                                  |
+| `webpack/special`  | source files               | `webpack/require-license-comment` — every file opens with the MIT license header. `webpack/prefer-declaration-type` — see [JSDoc types](#jsdoc-types).                                                             |
 | `webpack/schemas`  | `**/schemas/**/*.json`     | `webpack/valid-schema` — the JSON schema conventions webpack's declaration and validator generators rely on. `webpack/format-schema` — key order, and definitions kept in sync with the base schema (autofixable). |
 | `webpack/types`    | `**/lib/**/*.{js,mjs,cjs}` | `webpack/inherit-jsdoc` — an overriding method carries the JSDoc of the method it overrides (autofixable).                                                                                                         |
 | `webpack/comments` | source files               | `webpack/comment-length` — a plain comment spans at most three lines.                                                                                                                                              |

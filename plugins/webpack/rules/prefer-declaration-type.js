@@ -73,7 +73,7 @@ export const rule = {
 		docs: {
 			description:
 				"Require a variable's JSDoc type on its declaration, not as a cast of its initializer",
-			recommended: false,
+			recommended: true,
 		},
 		fixable: "code",
 		messages: {
