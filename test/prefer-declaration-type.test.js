@@ -58,6 +58,7 @@ ruleTester.run("prefer-declaration-type", rule, {
 		"const value = /** @type {'a|string|b'} */ ('x');",
 		// eslint-disable-next-line no-template-curly-in-string
 		"const value = /** @type {`prefix${`a|string|b`}`} */ ('x');",
+		"function f() {\n\tconst value = /** @type {string[] | `none`} */ ([]);\n\treturn value;\n}",
 		// The type is a newline; the value is a backslash and `n`
 		"const value = /** @type {'\\n'} */ (\"\\\\n\");",
 		"const value = /** @type {'\\n'} */ (`\\\\n`);",

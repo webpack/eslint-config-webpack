@@ -29,15 +29,11 @@ const getCastType = (comment) => {
 };
 
 /**
- * Splits a type into the members of its top-level union. A type with a
- * template literal type stays one member.
+ * Splits a type into the members of its top-level union.
  * @param {string} type the type, as written
  * @returns {string[]} each member, trimmed
  */
 const getUnionMembers = (type) => {
-	// A template literal type can nest quotes; keep it whole, matching nothing
-	if (type.includes("`")) return [type];
-
 	/** @type {string[]} */
 	const members = [];
 	let depth = 0;
@@ -291,7 +287,8 @@ export const rule = {
 
 				const type = getCastType(/** @type {Comment} */ (comment));
 
-				if (type === undefined) return;
+				// A template literal type can nest quotes the union split can't follow
+				if (type === undefined || type.includes("`")) return;
 
 				const members = getUnionMembers(type);
 
