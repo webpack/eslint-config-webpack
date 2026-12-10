@@ -48,8 +48,46 @@ ruleTester.run("prefer-declaration-type", rule, {
 		// TypeScript doesn't see a write in a callback, so it keeps `tree` `null`
 		"let tree = /** @type {Tree | null} */ (null);\nrun(() => {\n\ttree = parse();\n});\nif (tree) tree.walk();",
 		"let total = /** @type {number | null} */ (null) + 1;",
+		// A named or branded type may not accept the literal
+		"const id = /** @type {Id} */ (0);",
+		'const id = /** @type {number & { __brand: "Id" }} */ (0);',
+		"var name = /** @type {Name} */ (`a`);",
+		'let kind = /** @type {"a" | "b"} */ ("c");',
+		"let map = /** @type {{ a: string | null }} */ (null);",
+		// A local `undefined` isn't the global value
+		"function f(undefined) {\n\tlet x = /** @type {string | undefined} */ (undefined);\n}",
+		// The inferred return type would narrow to `null`
+		"function initialValue() {\n\tconst value = /** @type {number | null} */ (null);\n\treturn value;\n}",
+		"const get = () => {\n\tlet value = /** @type {string=} */ (undefined);\n\treturn { value };\n};",
 	],
 	invalid: [
+		{
+			// A type that isn't a union doesn't narrow, so returning it is safe
+			code: "function f() {\n\tconst list = /** @type {Item[]} */ ([]);\n\treturn list;\n}",
+			output:
+				"function f() {\n\t/** @type {Item[]} */\n\tconst list = [];\n\treturn list;\n}",
+			errors: [error("Item[]", "const", "list")],
+		},
+		{
+			code: "let size = /** @type {number | undefined} */ (0);",
+			output: "/** @type {number | undefined} */\nlet size = 0;",
+			errors: [error("number | undefined", "let", "size")],
+		},
+		{
+			code: "let flag = /** @type {boolean | null} */ (false);",
+			output: "/** @type {boolean | null} */\nlet flag = false;",
+			errors: [error("boolean | null", "let", "flag")],
+		},
+		{
+			code: "let mode = /** @type {'a' | 'b'} */ ('a');",
+			output: "/** @type {'a' | 'b'} */\nlet mode = 'a';",
+			errors: [error("'a' | 'b'", "let", "mode")],
+		},
+		{
+			code: "let value = /** @type {any} */ (1);",
+			output: "/** @type {any} */\nlet value = 1;",
+			errors: [error("any", "let", "value")],
+		},
 		{
 			code: "let origins = /** @type {?Map<Module, Module | null>} */ (null);",
 			output: "/** @type {?Map<Module, Module | null>} */\nlet origins = null;",
@@ -82,9 +120,9 @@ ruleTester.run("prefer-declaration-type", rule, {
 			errors: [error("Item[]", "const", "list")],
 		},
 		{
-			code: "var name = /** @type {Name} */ (`a`);",
-			output: "/** @type {Name} */\nvar name = `a`;",
-			errors: [error("Name", "var", "name")],
+			code: "var name = /** @type {string | null} */ (`a`);",
+			output: "/** @type {string | null} */\nvar name = `a`;",
+			errors: [error("string | null", "var", "name")],
 		},
 		{
 			code: 'export const KIND = /** @type {"local"} */ ("local");',

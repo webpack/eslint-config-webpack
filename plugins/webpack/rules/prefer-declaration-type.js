@@ -29,27 +29,151 @@ const getCastType = (comment) => {
 };
 
 /**
- * Whether the initializer is a fresh value whose cast only widens it, so the
- * same type on the declaration still accepts it.
+ * Splits a type into the members of its top-level union.
+ * @param {string} type the type, as written
+ * @returns {string[]} each member, trimmed
+ */
+const getUnionMembers = (type) => {
+	/** @type {string[]} */
+	const members = [];
+	let depth = 0;
+	let start = 0;
+
+	for (let i = 0; i < type.length; i++) {
+		const char = type[i];
+
+		if ("<{([".includes(char)) {
+			depth++;
+		} else if (">})]".includes(char)) {
+			depth--;
+		} else if (char === "|" && depth === 0) {
+			members.push(type.slice(start, i).trim());
+			start = i + 1;
+		}
+	}
+
+	members.push(type.slice(start).trim());
+
+	return members;
+};
+
+/**
+ * Whether `undefined` names the global value, not a local binding.
+ * @param {import("eslint").SourceCode} sourceCode the source code
+ * @param {Expression} identifier the `undefined` identifier
+ * @returns {boolean} true when nothing in the file declares it
+ */
+const isGlobalUndefined = (sourceCode, identifier) => {
+	const reference = sourceCode
+		.getScope(identifier)
+		.references.find((ref) => ref.identifier === identifier);
+	const resolved = reference && reference.resolved;
+
+	return !resolved || resolved.defs.length === 0;
+};
+
+/**
+ * Whether the initializer is a fresh value the type visibly accepts, so the
+ * same type on the declaration still accepts it. A named or branded type
+ * can't be checked without type information, so its cast stays.
+ * @param {import("eslint").SourceCode} sourceCode the source code
  * @param {Expression} init the initializer
- * @param {string} type the cast's type, as written
+ * @param {string[]} members the cast type's top-level union members
  * @returns {boolean} true when the cast can't be a narrowing assertion
  */
-const isWidenedValue = (init, type) => {
+const isWidenedValue = (sourceCode, init, members) => {
+	/**
+	 * @param {...string} accepted members that accept the value
+	 * @returns {boolean} true when a member is `any`, `*` or one of them
+	 */
+	const accepts = (...accepted) =>
+		members.some(
+			(member) =>
+				member === "any" ||
+				member === "*" ||
+				member === "unknown" ||
+				accepted.includes(member),
+		);
+
 	switch (init.type) {
 		case "Literal":
-			// `/** @type {Foo} */ (null)` claims a value that isn't there yet
-			return init.value !== null || /^\?|\bnull\b/.test(type);
+			if (init.value === null) {
+				// `/** @type {Foo} */ (null)` claims a value that isn't there yet
+				return members[0].startsWith("?") || accepts("null");
+			}
+
+			if (typeof init.value === "string") {
+				return accepts("string", JSON.stringify(init.value), `'${init.value}'`);
+			}
+
+			if (typeof init.value === "number") {
+				return accepts("number", init.raw || "");
+			}
+
+			if (typeof init.value === "boolean") {
+				return accepts("boolean", String(init.value));
+			}
+
+			return false;
 		case "Identifier":
-			return init.name === "undefined" && /\bundefined\b|=$/.test(type);
-		case "TemplateLiteral":
-			return init.expressions.length === 0;
+			return (
+				init.name === "undefined" &&
+				isGlobalUndefined(sourceCode, init) &&
+				(accepts("undefined") || members.some((member) => member.endsWith("=")))
+			);
+		case "TemplateLiteral": {
+			if (init.expressions.length !== 0) return false;
+
+			const { cooked } = init.quasis[0].value;
+
+			return (
+				typeof cooked === "string" &&
+				accepts("string", JSON.stringify(cooked), `'${cooked}'`)
+			);
+		}
 		case "ArrayExpression":
 			return init.elements.length === 0;
 		default:
 			return false;
 	}
 };
+
+/**
+ * Whether the variable's value leaves its function through a `return`.
+ * TypeScript narrows a declared union to its initializer, and an inferred
+ * return type would then keep the narrowed type instead of the union.
+ * @param {Scope.Variable} variable the declared variable
+ * @returns {boolean} true when a read sits inside a returned expression
+ */
+const isReturned = (variable) =>
+	variable.references.some((reference) => {
+		if (!reference.isRead()) return false;
+
+		/** @type {Rule.Node} */
+		let node = /** @type {Rule.Node} */ (reference.identifier);
+
+		while (node.parent) {
+			const { parent } = node;
+
+			if (parent.type === "ReturnStatement") return true;
+
+			if (parent.type === "ArrowFunctionExpression" && parent.body === node) {
+				return true;
+			}
+
+			if (
+				parent.type.endsWith("Statement") ||
+				parent.type.endsWith("Declaration") ||
+				parent.type.startsWith("Function")
+			) {
+				return false;
+			}
+
+			node = parent;
+		}
+
+		return false;
+	});
 
 /**
  * Whether the variable is assigned inside a function nested in its own scope.
@@ -136,7 +260,11 @@ export const rule = {
 
 				const type = getCastType(/** @type {Comment} */ (comment));
 
-				if (type === undefined || !isWidenedValue(init, type)) return;
+				if (type === undefined) return;
+
+				const members = getUnionMembers(type);
+
+				if (!isWidenedValue(sourceCode, init, members)) return;
 
 				const statement =
 					parent.type === "ExportNamedDeclaration" ? parent : node;
@@ -152,9 +280,13 @@ export const rule = {
 				const [variable] = sourceCode.getDeclaredVariables(declarator);
 
 				if (
-					node.kind !== "const" &&
 					variable &&
-					isWrittenInNestedFunction(variable)
+					((node.kind !== "const" && isWrittenInNestedFunction(variable)) ||
+						// Only a union narrows to its initializer
+						((members.length > 1 ||
+							members[0].startsWith("?") ||
+							members[0].endsWith("=")) &&
+							isReturned(variable)))
 				) {
 					return;
 				}
