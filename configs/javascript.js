@@ -2,7 +2,6 @@ import javascriptConfig from "@eslint/js";
 import importPlugin from "eslint-plugin-import-x";
 import unicornPlugin from "eslint-plugin-unicorn";
 import globals from "globals";
-import webpackPlugin from "../plugins/webpack/index.js";
 import { allExtensions, javascriptExtensions } from "./utils/extensions.js";
 import isTypescriptInstalled from "./utils/is-typescript-installed.js";
 
@@ -1825,7 +1824,6 @@ const baseConfig = {
 	plugins: {
 		unicorn: unicornPlugin,
 		"import-x": importPlugin,
-		webpack: webpackPlugin,
 	},
 	linterOptions: {
 		reportUnusedDisableDirectives: "error",
@@ -1838,8 +1836,6 @@ const baseConfig = {
 		...layoutAndFormatting,
 		...unicornRules,
 		...importRules,
-		// `/** @type {T} */ let x = null;`, not `let x = /** @type {T} */ (null);`
-		"webpack/prefer-declaration-type": "error",
 	},
 };
 
