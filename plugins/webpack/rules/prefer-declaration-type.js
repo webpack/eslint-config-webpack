@@ -38,11 +38,19 @@ const getUnionMembers = (type) => {
 	const members = [];
 	let depth = 0;
 	let start = 0;
+	/** @type {string | undefined} */
+	let quote;
 
 	for (let i = 0; i < type.length; i++) {
 		const char = type[i];
 
-		if ("<{([".includes(char)) {
+		if (quote) {
+			// A `|` inside a string literal type doesn't split the union
+			if (char === "\\") i++;
+			else if (char === quote) quote = undefined;
+		} else if (char === '"' || char === "'" || char === "`") {
+			quote = char;
+		} else if ("<{([".includes(char)) {
 			depth++;
 		} else if (">})]".includes(char)) {
 			depth--;
@@ -56,6 +64,20 @@ const getUnionMembers = (type) => {
 
 	return members;
 };
+
+/**
+ * Whether a member is a string literal type of exactly this value. A member
+ * with an escape would need decoding, so it never matches.
+ * @param {string} member a union member, as written
+ * @param {string} value the string value
+ * @returns {boolean} true when the member is the value, quoted
+ */
+const isStringLiteralOf = (member, value) =>
+	member.length >= 2 &&
+	(member[0] === '"' || member[0] === "'") &&
+	member.endsWith(member[0]) &&
+	!member.includes("\\") &&
+	member.slice(1, -1) === value;
 
 /**
  * Whether `undefined` names the global value, not a local binding.
@@ -95,6 +117,14 @@ const isWidenedValue = (sourceCode, init, members) => {
 				accepted.includes(member),
 		);
 
+	/**
+	 * @param {string} value a string value
+	 * @returns {boolean} true when a member accepts the string
+	 */
+	const acceptsString = (value) =>
+		accepts("string") ||
+		members.some((member) => isStringLiteralOf(member, value));
+
 	switch (init.type) {
 		case "Literal":
 			if (init.value === null) {
@@ -103,7 +133,7 @@ const isWidenedValue = (sourceCode, init, members) => {
 			}
 
 			if (typeof init.value === "string") {
-				return accepts("string", JSON.stringify(init.value), `'${init.value}'`);
+				return acceptsString(init.value);
 			}
 
 			if (typeof init.value === "number") {
@@ -126,10 +156,7 @@ const isWidenedValue = (sourceCode, init, members) => {
 
 			const { cooked } = init.quasis[0].value;
 
-			return (
-				typeof cooked === "string" &&
-				accepts("string", JSON.stringify(cooked), `'${cooked}'`)
-			);
+			return typeof cooked === "string" && acceptsString(cooked);
 		}
 		case "ArrayExpression":
 			return init.elements.length === 0;

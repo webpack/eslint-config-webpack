@@ -54,6 +54,11 @@ ruleTester.run("prefer-declaration-type", rule, {
 		"var name = /** @type {Name} */ (`a`);",
 		'let kind = /** @type {"a" | "b"} */ ("c");',
 		"let map = /** @type {{ a: string | null }} */ (null);",
+		// The `|` belongs to the string literal type, not a union
+		"const value = /** @type {'a|string|b'} */ ('x');",
+		// The type is a newline; the value is a backslash and `n`
+		"const value = /** @type {'\\n'} */ (\"\\\\n\");",
+		"const value = /** @type {'\\n'} */ (`\\\\n`);",
 		// A local `undefined` isn't the global value
 		"function f(undefined) {\n\tlet x = /** @type {string | undefined} */ (undefined);\n}",
 		// The inferred return type would narrow to `null`
@@ -72,6 +77,11 @@ ruleTester.run("prefer-declaration-type", rule, {
 			code: "let size = /** @type {number | undefined} */ (0);",
 			output: "/** @type {number | undefined} */\nlet size = 0;",
 			errors: [error("number | undefined", "let", "size")],
+		},
+		{
+			code: 'let mode = /** @type {"a|b" | "c"} */ ("a|b");',
+			output: '/** @type {"a|b" | "c"} */\nlet mode = "a|b";',
+			errors: [error('"a|b" | "c"', "let", "mode")],
 		},
 		{
 			code: "let flag = /** @type {boolean | null} */ (false);",
