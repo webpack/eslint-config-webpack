@@ -215,6 +215,17 @@ ruleTester.run("monomorphic-class-shape", rule, {
 			],
 		},
 		{
+			// An error has an own `cause` only when one is passed to its constructor
+			code: "class E extends Error { restore(c) { this.cause = c; } }",
+			errors: [
+				error(
+					"late",
+					"cause",
+					"class E extends Error { constructor(...args) { super(...args); this.cause = undefined; } restore(c) { this.cause = c; } }",
+				),
+			],
+		},
+		{
 			code: "class A { constructor(x) { if (x) { this.a = 1; } } }",
 			errors: [
 				error(

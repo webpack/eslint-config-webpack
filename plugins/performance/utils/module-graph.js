@@ -56,7 +56,8 @@ import { ownProperties } from "./class-shape.js";
  * @typedef {{ known: true, properties: Set<string> } | { known: false }} ParentShape
  */
 
-// Own properties of the instances of built-in classes
+// Own properties of the instances of built-in classes. An error gets `cause`
+// only when one is passed, so it is not counted: `this.cause = …` later adds it.
 /** @type {Record<string, string[]>} */
 const BUILTINS = {
 	Object: [],
@@ -67,14 +68,14 @@ const BUILTINS = {
 	WeakSet: [],
 	Promise: [],
 	EventTarget: [],
-	Error: ["message", "stack", "cause"],
-	AggregateError: ["message", "stack", "cause", "errors"],
-	EvalError: ["message", "stack", "cause"],
-	RangeError: ["message", "stack", "cause"],
-	ReferenceError: ["message", "stack", "cause"],
-	SyntaxError: ["message", "stack", "cause"],
-	TypeError: ["message", "stack", "cause"],
-	URIError: ["message", "stack", "cause"],
+	Error: ["message", "stack"],
+	AggregateError: ["message", "stack", "errors"],
+	EvalError: ["message", "stack"],
+	RangeError: ["message", "stack"],
+	ReferenceError: ["message", "stack"],
+	SyntaxError: ["message", "stack"],
+	TypeError: ["message", "stack"],
+	URIError: ["message", "stack"],
 };
 
 // Shared by the lookups for one linted file only (see `startFile`): files
