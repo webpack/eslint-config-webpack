@@ -349,6 +349,9 @@ async function getTypescriptJSDocRecommendedConfig() {
 			"webpack/no-duplicate-import-tag": "error",
 
 			"webpack/no-unused-import-tag": "error",
+
+			// `/** @type {T} */ let x = null;`, not `let x = /** @type {T} */ (null);`
+			"webpack/prefer-declaration-type": "error",
 		},
 	};
 }
