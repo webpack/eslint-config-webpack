@@ -4,6 +4,7 @@ import {
 	javascriptExtensions,
 } from "../../configs/utils/extensions.js";
 import isTypescriptInstalled from "../../configs/utils/is-typescript-installed.js";
+import { rule as monomorphicClassShape } from "./rules/monomorphic-class-shape.js";
 import { rule as noCaseInsensitiveUnicodeRange } from "./rules/no-case-insensitive-unicode-range.js";
 import { rule as requirePrecompiledSchema } from "./rules/require-precompiled-schema.js";
 
@@ -12,6 +13,7 @@ const require = createRequire(import.meta.url);
 const { version } = require("../../package.json");
 
 const rules = {
+	"monomorphic-class-shape": monomorphicClassShape,
 	"no-case-insensitive-unicode-range": noCaseInsensitiveUnicodeRange,
 	"require-precompiled-schema": requirePrecompiledSchema,
 };
@@ -58,3 +60,5 @@ const plugin = {
 export { configs, rules };
 
 export default plugin;
+
+export { monomorphicCache } from "./utils/dependency-cache.js";

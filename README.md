@@ -128,6 +128,58 @@ export default defineConfig([
 | `performance/no-case-insensitive-unicode-range` | No `i` flag on a regex with a character range past ASCII or a `\p{…}` escape. V8 case-folds each such range when it compiles the regex, about 0.1–0.4 ms per range; spell the ASCII letters in both cases (`a-zA-Z`) instead. Checks `new RegExp(…)` built from constants too.                                                                                                                                                                                                                                           |
 | `performance/require-precompiled-schema`        | A precompiled check when validating options against a schema: `compiler.validate(schema, options, configuration, check)` in plugins, `this.getOptions(schema, check)` in loaders and `validate(schema, options, configuration, check)` from `schema-utils`. Without it `ajv` is loaded and compiles the schema on every start, about 150 ms for the first one; generate the check with `npx schema-utils precompile options.json`. Suggests passing `options.check.js` when it already exists next to a required schema. |
 
+#### Class shapes
+
+`performance/monomorphic-class-shape` is not in `performance/recommended`; enable it where hot classes live:
+
+```js
+import { defineConfig } from "eslint/config";
+import config, { monomorphicCache } from "eslint-config-webpack";
+
+export default defineConfig([
+	{
+		extends: [config],
+	},
+	{
+		files: ["lib/**/*.js"],
+		rules: {
+			"performance/monomorphic-class-shape": "error",
+		},
+	},
+	// Last, for `eslint --cache`: see below
+	...monomorphicCache({ cwd: import.meta.dirname }),
+]);
+```
+
+V8 gives every object a hidden class (its shape), from the properties it has and the order they were added in. While all instances of a class share one shape, property access is monomorphic and fast; once they differ, it becomes polymorphic or megamorphic. The rule reports:
+
+- `this.x = …` (also `this.x++`, `Object.assign(this, { x })` and destructuring) in a method, getter, setter, arrow function field or callback, when the constructor and the class fields don't create `x`;
+- `this.x = …` that the constructor runs on some paths only: in an `if` without `else`, a loop, a `try`, after an early `return`, in `&&`, `||` or `?:`. An `if`/`else` (or an `else if` chain) is fine when all its paths create the same properties in the same order;
+- `delete this.x`; assign `undefined` instead.
+
+The suggestions add `this.x = undefined;` first in the constructor (after `super()`), add a constructor when there is none, and replace `delete this.x` with `this.x = undefined`.
+
+Properties created by a parent class count as created, also when the parent is in another file: `extends` is followed through `require()`, `import`, re-exports, `export *`, `module.exports = { … }`, `exports.x = …` and static members (`extends Dependency.Template`), and the import is resolved with `enhanced-resolve`, like webpack does. The files are parsed with the parser of the linted file. Methods the constructor calls as `this.init()` count as part of it, and assigning an accessor (`get`/`set`) calls its setter, so it adds no property. When a parent cannot be read (a mixin, a class in `node_modules`, a file that is not found), any property may come from it: only `delete` is reported then.
+
+| Option              | Default | Description                                                                         |
+| ------------------- | ------- | ----------------------------------------------------------------------------------- |
+| `ignoreProperties`  | `[]`    | Regular expressions of property names not to report, e.g. `["^_cache"]`             |
+| `ignoreMethods`     | `[]`    | Regular expressions of methods whose assignments are not checked, e.g. lazy getters |
+| `checkConditional`  | `true`  | Report properties the constructor creates on some paths only                        |
+| `checkDelete`       | `true`  | Report `delete this.x`                                                              |
+| `followNodeModules` | `false` | Also read parent classes from `node_modules`                                        |
+| `maxDepth`          | `10`    | How many parent classes (and re-exports) to follow                                  |
+
+##### `eslint --cache`
+
+ESLint caches the result of each file on its own: when only a parent class changes, `eslint --cache` would keep the old result of its subclasses. `monomorphicCache()` fixes that with ESLint's own APIs:
+
+1. While linting, the rule writes, for each file, the files it read to find its parent classes and the paths it looked for but did not find, to `node_modules/.cache/eslint-config-webpack/monomorphic-class-shape` (or `cacheDirectory`). Without `monomorphicCache()` in the config, it writes nothing.
+2. On every run, `monomorphicCache()` reads them and gives each file a setting with the hash of the current content of those files and of whether those paths exist.
+3. ESLint reuses a cached result only for an unchanged configuration, so a file is linted again exactly when one of its parents changes, or when a file appears where its `extends` resolution looked.
+
+Spread it last in `eslint.config.js`, with `cwd` set to the directory of the config file, so its `files` patterns match. On webpack, editing `lib/graph/Dependency.js` makes `eslint --cache` lint the 104 files whose classes extend it (directly or not) again, and nothing else.
+
 ### Webpack-specific configs
 
 Three opt-in configs cover conventions only webpack's own repositories need.
