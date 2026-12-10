@@ -2,6 +2,7 @@ import path from "node:path";
 import {
 	classMembers,
 	constructorEvents,
+	expandEvents,
 	functionEvents,
 	methodsCalledByConstructor,
 } from "../utils/class-shape.js";
@@ -9,7 +10,12 @@ import {
 	CACHE_DIRECTORY_SETTING,
 	writeRecord,
 } from "../utils/dependency-cache.js";
-import { inheritedShape, moduleOf, startFile } from "../utils/module-graph.js";
+import {
+	helperResolver,
+	inheritedShape,
+	moduleOf,
+	startFile,
+} from "../utils/module-graph.js";
 
 /** @import { Rule } from "eslint" */
 /** @import { Node, ClassDeclaration, ClassExpression, MethodDefinition } from "estree" */
@@ -21,6 +27,7 @@ import { inheritedShape, moduleOf, startFile } from "../utils/module-graph.js";
  * @property {string[]=} ignoreMethods regular expressions of method names whose assignments are not checked
  * @property {boolean=} checkConditional report properties the constructor creates on some paths only
  * @property {boolean=} checkDelete report `delete this.name`
+ * @property {boolean=} checkDefineProperty report `Object.defineProperty(this, …)` calls that switch instances to dictionary mode
  * @property {boolean=} followNodeModules read parent classes from `node_modules`
  * @property {number=} maxDepth how many parent classes to follow
  */
@@ -72,6 +79,7 @@ export const rule = {
 					ignoreMethods: { type: "array", items: { type: "string" } },
 					checkConditional: { type: "boolean" },
 					checkDelete: { type: "boolean" },
+					checkDefineProperty: { type: "boolean" },
 					followNodeModules: { type: "boolean" },
 					maxDepth: { type: "integer", minimum: 1 },
 				},
@@ -84,6 +92,10 @@ export const rule = {
 				"`this.{{name}}` is created on some paths of the constructor only, so instances get different shapes. Initialize it on every path, e.g. to `undefined` first.",
 			delete:
 				"`delete this.{{name}}` changes the shape of the instance and can switch it to slow dictionary mode. Assign `undefined` instead.",
+			redefine:
+				"`this.{{name}}` already exists: turning it into a getter or setter switches the instance to slow dictionary mode. Define the accessor in place of creating the property, or on the prototype.",
+			accessorClosure:
+				"The getter or setter of `this.{{name}}` is a new function for every instance, so instances get different hidden classes and end up in slow dictionary mode. Use functions shared by all instances: a class getter or setter, or a descriptor created once (keep the state in a `WeakMap`).",
 			initialize:
 				"Initialize `this.{{name}}` to `undefined` in the constructor.",
 			assignUndefined: "Assign `undefined` instead.",
@@ -97,6 +109,7 @@ export const rule = {
 		const isIgnoredMethod = matcher(options.ignoreMethods ?? []);
 		const checkConditional = options.checkConditional ?? true;
 		const checkDelete = options.checkDelete ?? true;
+		const checkDefineProperty = options.checkDefineProperty ?? true;
 
 		const { sourceCode } = context;
 		const filename = path.isAbsolute(context.filename)
@@ -127,9 +140,11 @@ export const rule = {
 		 */
 		const checkClass = (node) => {
 			const members = classMembers(node.body);
+			const module = moduleOf(sourceCode.ast, filename ?? "");
+			const resolveHelper = helperResolver(resolveOptions);
 			const parent = inheritedShape(
 				node,
-				moduleOf(sourceCode.ast, filename ?? ""),
+				module,
 				resolveOptions,
 				sourceCode.getScope(node),
 			);
@@ -143,6 +158,17 @@ export const rule = {
 
 			for (const field of members.fields) initialized.add(field.name);
 			for (const name of members.accessors) initialized.add(name);
+
+			/**
+			 * Properties the instance itself holds: an accessor defined over one
+			 * of them switches the instance to dictionary mode.
+			 * @type {Set<string>}
+			 */
+			const existing = new Set(parent.known ? parent.own : []);
+
+			for (const field of members.fields) {
+				if (field.node.type === "PropertyDefinition") existing.add(field.name);
+			}
 
 			/** @type {Set<string>} names already reported in this class */
 			const reported = new Set();
@@ -159,11 +185,11 @@ export const rule = {
 				const parentNode = /** @type {Rule.Node} */ (event.node).parent;
 
 				context.report({
-					node: event.node,
+					node: event.at ?? event.node,
 					messageId: "delete",
 					data: { name: event.name },
 					suggest:
-						parentNode?.type === "ExpressionStatement"
+						!event.at && parentNode?.type === "ExpressionStatement"
 							? [
 									{
 										messageId: "assignUndefined",
@@ -179,6 +205,40 @@ export const rule = {
 								]
 							: [],
 				});
+			};
+
+			/**
+			 * @param {ShapeEvent} event assignment
+			 */
+			const checkDefine = (event) => {
+				const { define } = event;
+
+				if (!checkDefineProperty || !define || isIgnoredProperty(event.name)) {
+					return;
+				}
+
+				if (define.closure && !reportedNodes.has(define.closure)) {
+					reportedNodes.add(define.closure);
+					context.report({
+						node: event.at ?? define.closure,
+						messageId: "accessorClosure",
+						data: { name: event.name },
+					});
+				}
+
+				if (
+					define.accessor &&
+					existing.has(event.name) &&
+					!reportedNodes.has(event.node)
+				) {
+					// Not reported again as a late or conditional property
+					reportedNodes.add(event.node);
+					context.report({
+						node: event.at ?? event.node,
+						messageId: "redefine",
+						data: { name: event.name },
+					});
+				}
 			};
 
 			/**
@@ -270,15 +330,16 @@ export const rule = {
 				reported.add(event.name);
 				reportedNodes.add(event.node);
 				context.report({
-					node: event.node,
+					node: event.at ?? event.node,
 					messageId: "late",
 					data: { name: event.name },
 					suggest: [initializeSuggestion(event.name)],
 				});
 			};
 
-			// The constructor, with the methods it calls as `this.init()`
-			const ctorEvents = constructorEvents(members);
+			// The constructor, with the methods it calls as `this.init()` and the
+			// functions it passes the instance to as `helper(this)`
+			const ctorEvents = constructorEvents(members, resolveHelper, module);
 
 			/** @type {Set<Node>} `if`/`else` statements already compared */
 			const settled = new Set();
@@ -392,6 +453,9 @@ export const rule = {
 					continue;
 				}
 
+				checkDefine(event);
+				existing.add(event.name);
+
 				if (!event.conditional) {
 					initialized.add(event.name);
 					continue;
@@ -417,7 +481,7 @@ export const rule = {
 				reportedNodes.add(event.node);
 
 				context.report({
-					node: event.node,
+					node: event.at ?? event.node,
 					messageId: "conditional",
 					data: { name: event.name },
 					suggest: [initializeSuggestion(event.name)],
@@ -425,7 +489,10 @@ export const rule = {
 			}
 
 			// Callbacks created in the constructor run after it
-			for (const event of deferred) reportLate(event);
+			for (const event of deferred) {
+				checkDefine(event);
+				reportLate(event);
+			}
 
 			// Methods the constructor calls were checked as part of it
 			const calledByConstructor = methodsCalledByConstructor(members);
@@ -433,7 +500,19 @@ export const rule = {
 			for (const { name, fn, deferred: isDeferred } of members.functions) {
 				const ignored = isIgnoredMethod(name);
 
-				for (const event of functionEvents(fn, isDeferred)) {
+				const events = expandEvents(functionEvents(fn, isDeferred), {
+					members,
+					followMethods: false,
+					resolveHelper,
+					context: module,
+				});
+
+				for (const event of events) {
+					// Methods the constructor calls were checked where it calls them
+					if (event.kind === "assign" && !calledByConstructor.has(fn)) {
+						checkDefine(event);
+					}
+
 					if (event.kind === "delete") {
 						reportDelete(event);
 					} else if (

@@ -90,6 +90,26 @@ ruleTester.run("monomorphic-class-shape", rule, {
 			code: "class A { constructor() { this.a = 1; } m() { delete this.a; } }",
 			options: [{ checkDelete: false }],
 		},
+		// `Object.defineProperty`: a new accessor with shared functions, or a
+		// data property, keeps the instance fast
+		"const g = () => 1; class A { constructor() { this.a = 1; Object.defineProperty(this, 'x', { get: g, configurable: true }); } }",
+		"const D = { get() { return 1; } }; class A { constructor() { Object.defineProperty(this, 'x', D); } }",
+		"class A { constructor() { this.x = 1; Object.defineProperty(this, 'x', { value: 2, enumerable: false }); } }",
+		"class A { constructor() { Object.defineProperty(this, 'x', { value: 1, writable: true }); } m() { this.x = 2; } }",
+		"class A { constructor() { Object.defineProperties(this, { x: { value: 1, writable: true } }); } m() { this.x = 2; } }",
+		// A getter of the prototype is not a property of the instance
+		"const g = () => 1; class A { get x() { return 1; } } class B extends A { constructor() { super(); Object.defineProperty(this, 'x', { get: g }); } }",
+		{
+			code: "class A { constructor() { this.x = 1; Object.defineProperty(this, 'x', { get() { return 1; } }); } }",
+			options: [{ checkDefineProperty: false }],
+		},
+		// Functions the instance is passed to
+		"function init(self) { self.a = 1; } class A { constructor() { init(this); } m() { this.a = 2; } }",
+		"const init = (self, v = 1) => { self.a = v; }; class A { constructor() { init(this); } m() { this.a = 2; } }",
+		"function init(x, self) { self.a = x; this.b = 1; } class A { constructor() { init(1, this); } m() { this.a = 2; } }",
+		"function init(self) { if (self.x) { self.a = 1; } else { self.a = 2; } } class A { constructor() { init(this); } }",
+		// Unknown functions are not followed
+		"class A { constructor() { hooks.call(this); unknown(this); } }",
 	],
 	invalid: [
 		{
@@ -394,6 +414,83 @@ ruleTester.run("monomorphic-class-shape", rule, {
 			code: "class A extends mixin(B) { m() { return delete this.a; } }",
 			errors: [{ messageId: "delete", suggestions: [] }],
 		},
+		// `Object.defineProperty` turning an own property into an accessor
+		{
+			code: "const g = () => 1; class A { constructor() { this.x = 1; Object.defineProperty(this, 'x', { get: g }); } }",
+			errors: [{ messageId: "redefine", data: { name: "x" }, column: 86 }],
+		},
+		{
+			code: "const g = () => 1; class A { x = 1; constructor() { Object.defineProperties(this, { x: { set: g } }); } }",
+			errors: [{ messageId: "redefine", data: { name: "x" } }],
+		},
+		{
+			code: "const g = () => 1; class A { constructor() { this.x = 1; } m() { Reflect.defineProperty(this, 'x', { get: g }); } }",
+			errors: [{ messageId: "redefine", data: { name: "x" } }],
+		},
+		{
+			code: "const g = () => 1; class E extends Error { constructor(m) { super(m); Object.defineProperty(this, 'stack', { get: g }); } }",
+			errors: [{ messageId: "redefine", data: { name: "stack" } }],
+		},
+		{
+			// Created on some paths only: still redefined on those
+			code: "const g = () => 1; class A { constructor(v) { if (v) this.x = v; Object.defineProperty(this, 'x', { get: g }); } }",
+			errors: [
+				error(
+					"conditional",
+					"x",
+					"const g = () => 1; class A { constructor(v) { this.x = undefined; if (v) this.x = v; Object.defineProperty(this, 'x', { get: g }); } }",
+				),
+				{ messageId: "redefine", data: { name: "x" } },
+			],
+		},
+		// Getters and setters created for every instance
+		{
+			code: "class A { constructor() { Object.defineProperty(this, 'x', { get() { return 1; } }); } }",
+			errors: [{ messageId: "accessorClosure", data: { name: "x" } }],
+		},
+		{
+			code: "class A { constructor() { this.a = 1; Object.defineProperty(this, 'x', { set: (v) => {} }); } }",
+			errors: [{ messageId: "accessorClosure", data: { name: "x" } }],
+		},
+		{
+			code: "class A { constructor() { this.x = 1; Object.defineProperty(this, 'x', { get: function () { return 1; } }); } }",
+			errors: [
+				{ messageId: "redefine", data: { name: "x" } },
+				{ messageId: "accessorClosure", data: { name: "x" } },
+			],
+		},
+		// Functions the instance is passed to: reported at the call
+		{
+			code: "function wrap(error) { Object.defineProperty(error, 'details', { get() { return 1; } }); } class A { constructor() { this.details = undefined; wrap(this); } }",
+			errors: [
+				{ messageId: "accessorClosure", column: 144 },
+				{ messageId: "redefine", column: 144 },
+			],
+		},
+		{
+			code: "function set(self) { self.b = 1; } class A { m() { set(this); } }",
+			errors: [
+				error(
+					"late",
+					"b",
+					"function set(self) { self.b = 1; } class A { constructor() { this.b = undefined; } m() { set(this); } }",
+				),
+			],
+		},
+		{
+			code: "function set(self) { self.b = 1; } class A { constructor(x) { if (x) set(this); } }",
+			errors: [
+				error(
+					"conditional",
+					"b",
+					"function set(self) { self.b = 1; } class A { constructor(x) { this.b = undefined; if (x) set(this); } }",
+				),
+			],
+		},
+		{
+			code: "function drop(self) { delete self.a; } class A { constructor() { this.a = 1; } m() { drop(this); } }",
+			errors: [{ messageId: "delete", data: { name: "a" }, suggestions: [] }],
+		},
 	],
 });
 
@@ -451,8 +548,26 @@ commonjs.run(
 				code: 'const Missing = require("./missing"); class A extends Missing { m() { this.anything = 1; } }',
 				filename: path.join(fixtures, "index.js"),
 			},
+			{
+				// The parent creates it in a function in another file
+				code: 'const HelperBase = require("./HelperBase"); class A extends HelperBase { m() { this.fromHelper = 2; } }',
+				filename: path.join(fixtures, "index.js"),
+			},
 		],
 		invalid: [
+			{
+				// A function in another file turns a property of the parent into an accessor
+				code: 'const Base = require("./Base"); const wrap = require("./helper"); class A extends Base { constructor(e) { super(); wrap(this, e); } }',
+				filename: path.join(fixtures, "index.js"),
+				errors: [
+					{ messageId: "redefine", data: { name: "fromBase" }, column: 116 },
+					{
+						messageId: "accessorClosure",
+						data: { name: "details" },
+						column: 116,
+					},
+				],
+			},
 			{
 				code: 'const Base = require("./Base"); class A extends Base { m() { this.fromBase = 2; this.own = 1; } }',
 				filename: path.join(fixtures, "index.js"),

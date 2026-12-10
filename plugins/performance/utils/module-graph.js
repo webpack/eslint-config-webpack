@@ -9,15 +9,16 @@
 import fs from "node:fs";
 import path from "node:path";
 import enhancedResolve from "enhanced-resolve";
-import { ownProperties } from "./class-shape.js";
+import { classMembers, ownProperties } from "./class-shape.js";
 
-/** @import { Node, Program, ClassDeclaration, ClassExpression, Identifier } from "estree" */
+/** @import { Node, Program, ClassDeclaration, ClassExpression, Identifier, Function as FunctionNode } from "estree" */
+/** @import { ResolveHelper } from "./class-shape.js" */
 /** @import { Scope, Linter } from "eslint" */
 
 /** @typedef {ClassDeclaration | ClassExpression} ClassNode */
 
 /**
- * @typedef {{ type: "class", node: ClassNode } | { type: "expression", node: Node } | { type: "member", object: Node, name: string } | { type: "import", source: string, imported: string } | { type: "other" }} Definition
+ * @typedef {{ type: "class", node: ClassNode } | { type: "expression", node: Node } | { type: "member", object: Node, name: string } | { type: "import", source: string, imported: string } | { type: "function", node: FunctionNode } | { type: "other" }} Definition
  */
 
 /**
@@ -53,7 +54,9 @@ import { ownProperties } from "./class-shape.js";
 
 /**
  * What a parent class is known to give its instances.
- * @typedef {{ known: true, properties: Set<string> } | { known: false }} ParentShape
+ * `properties` includes the getters and setters of the parents' prototypes;
+ * `own` has only the properties the instances themselves hold.
+ * @typedef {{ known: true, properties: Set<string>, own: Set<string> } | { known: false }} ParentShape
  */
 
 // Own properties of the instances of built-in classes. An error gets `cause`
@@ -247,7 +250,10 @@ const analyzeModule = (ast, file) => {
 				break;
 			case "FunctionDeclaration":
 				if (declaration.id) {
-					info.definitions.set(declaration.id.name, { type: "other" });
+					info.definitions.set(declaration.id.name, {
+						type: "function",
+						node: declaration,
+					});
 				}
 				break;
 			case "VariableDeclaration":
@@ -385,7 +391,11 @@ const analyzeModule = (ast, file) => {
 
 					const { declaration } = statement;
 
-					if (declaration.type === "ClassDeclaration" && declaration.id) {
+					if (
+						(declaration.type === "ClassDeclaration" ||
+							declaration.type === "FunctionDeclaration") &&
+						declaration.id
+					) {
 						info.named.set(declaration.id.name, {
 							type: "local",
 							node: declaration,
@@ -575,7 +585,7 @@ const loadModule = (file, options) => {
 };
 
 /**
- * @typedef {{ type: "class", node: ClassNode, module: ModuleInfo } | { type: "builtin", name: string } | { type: "null" } | { type: "unknown" }} Resolved
+ * @typedef {{ type: "class", node: ClassNode, module: ModuleInfo } | { type: "function", node: FunctionNode, module: ModuleInfo } | { type: "builtin", name: string } | { type: "null" } | { type: "unknown" }} Resolved
  */
 
 /** @type {Resolved} */
@@ -785,6 +795,8 @@ const resolveName = (name, module, options, depth) => {
 	switch (definition.type) {
 		case "class":
 			return { type: "class", node: definition.node, module };
+		case "function":
+			return { type: "function", node: definition.node, module };
 		case "expression":
 			// eslint-disable-next-line no-use-before-define -- mutually recursive
 			return resolveExpression(definition.node, module, options, depth + 1);
@@ -831,6 +843,10 @@ const resolveExpression = (node, module, options, depth) => {
 		case "ClassDeclaration":
 		case "ClassExpression":
 			return { type: "class", node, module };
+		case "FunctionDeclaration":
+		case "FunctionExpression":
+		case "ArrowFunctionExpression":
+			return { type: "function", node, module };
 		case "Literal":
 			return node.value === null ? { type: "null" } : UNKNOWN;
 		case "Identifier":
@@ -925,6 +941,37 @@ const resolveSuperClass = (classNode, module, options, scope) => {
 	return resolveExpression(superClass, module, options, 0);
 };
 
+/** @type {WeakMap<ResolveOptions, ResolveHelper>} */
+const helperResolvers = new WeakMap();
+
+/**
+ * Finds the functions the instance is passed to, as in `helper(this)`, in the
+ * linted file or in the modules it imports. The context is the module.
+ * @param {ResolveOptions} options options
+ * @returns {ResolveHelper} the resolver
+ */
+const helperResolver = (options) => {
+	let resolver = helperResolvers.get(options);
+
+	if (!resolver) {
+		resolver = (callee, context) => {
+			const resolved = resolveExpression(
+				callee,
+				/** @type {ModuleInfo} */ (context),
+				options,
+				0,
+			);
+
+			return resolved.type === "function"
+				? { fn: resolved.node, context: resolved.module }
+				: undefined;
+		};
+		helperResolvers.set(options, resolver);
+	}
+
+	return resolver;
+};
+
 /**
  * Properties the parents of a class give its instances.
  * @param {ClassNode} classNode class
@@ -936,28 +983,43 @@ const resolveSuperClass = (classNode, module, options, scope) => {
 const inheritedShape = (classNode, module, options, scope) => {
 	/** @type {Set<string>} */
 	const properties = new Set();
+	/** @type {Set<string>} */
+	const own = new Set();
 	const seen = new Set([classNode]);
 
 	/** @type {Resolved} */
 	let parent = resolveSuperClass(classNode, module, options, scope);
 
 	for (let depth = 0; ; depth++) {
-		if (parent.type === "null") return { known: true, properties };
+		if (parent.type === "null") return { known: true, properties, own };
 		if (parent.type === "builtin") {
-			for (const name of BUILTINS[parent.name]) properties.add(name);
-			return { known: true, properties };
+			for (const name of BUILTINS[parent.name]) {
+				properties.add(name);
+				own.add(name);
+			}
+			return { known: true, properties, own };
 		}
-		if (parent.type === "unknown" || depth >= options.maxDepth) {
+		if (parent.type !== "class" || depth >= options.maxDepth) {
 			return { known: false };
 		}
 		if (seen.has(parent.node)) return { known: false };
 
 		seen.add(parent.node);
 
-		for (const name of ownProperties(parent.node.body)) properties.add(name);
+		const { accessors } = classMembers(parent.node.body);
+
+		for (const name of ownProperties(
+			parent.node.body,
+			helperResolver(options),
+			parent.module,
+		)) {
+			properties.add(name);
+			// Assigning a getter or setter of the prototype adds nothing
+			if (!accessors.has(name)) own.add(name);
+		}
 
 		parent = resolveSuperClass(parent.node, parent.module, options);
 	}
 };
 
-export { inheritedShape, moduleOf, startFile };
+export { helperResolver, inheritedShape, moduleOf, startFile };

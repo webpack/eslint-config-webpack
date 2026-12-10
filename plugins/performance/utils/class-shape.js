@@ -9,13 +9,21 @@
 
 /**
  * @typedef {object} ShapeEvent
- * @property {"assign" | "delete" | "call"} kind what happens to the property
- * @property {string} name property (or, for `call`, method) name
- * @property {Node} node node to report
+ * @property {"assign" | "delete" | "call" | "helper"} kind what happens to the property; `helper` is a call that passes the instance to a function: `helper(this)`
+ * @property {string} name property (or, for `call`, method) name; for `helper`, the index of the argument that is the instance
+ * @property {Node} node node to report; for `helper`, the callee
+ * @property {Node=} at for an event in a function the instance was passed to, the call in the class, where to report it
  * @property {boolean} conditional whether it only happens on some paths
  * @property {boolean} deferred whether it happens in a callback, so maybe after the constructor
  * @property {Node} statement statement of the function body it is in
  * @property {BranchStep[]=} branches for an event that happens on every path once the `if`/`else` statements around it chose a side: those statements, outermost first, and the sides it is on
+ * @property {DefineInfo=} define for an `assign` made by `Object.defineProperty`: what the descriptor defines
+ */
+
+/**
+ * @typedef {object} DefineInfo
+ * @property {boolean} accessor whether the descriptor has a getter or a setter
+ * @property {Node | undefined} closure a getter or setter created by the call, so a new one for every call
  */
 
 /** @typedef {{ id: Node, side: 0 | 1 }} BranchStep */
@@ -100,15 +108,26 @@ const keyName = (key, computed) => {
 	return undefined;
 };
 
+// The parameter that holds the instance, while walking a function the
+// instance is passed to, as in `helper(this)`: `this` means something else there
+/** @type {string | undefined} */
+let selfName;
+
+/**
+ * @param {Node} node node
+ * @returns {boolean} whether it is the instance: `this`, or the parameter that holds it
+ */
+const isSelf = (node) =>
+	selfName === undefined
+		? node.type === "ThisExpression"
+		: node.type === "Identifier" && node.name === selfName;
+
 /**
  * @param {Node} node node
  * @returns {string | undefined} the property name when `node` is `this.name`
  */
 const thisPropertyName = (node) => {
-	if (
-		node.type !== "MemberExpression" ||
-		node.object.type !== "ThisExpression"
-	) {
+	if (node.type !== "MemberExpression" || !isSelf(node.object)) {
 		return undefined;
 	}
 
@@ -124,7 +143,7 @@ const thisPropertyName = (node) => {
 const thisTargets = (pattern, result = []) => {
 	switch (pattern.type) {
 		case "MemberExpression":
-			if (pattern.object.type === "ThisExpression") result.push(pattern);
+			if (isSelf(pattern.object)) result.push(pattern);
 			break;
 		case "ArrayPattern":
 			for (const element of pattern.elements) {
@@ -163,6 +182,110 @@ const isObjectAssign = (node) =>
 	node.object.name === "Object" &&
 	node.property.type === "Identifier" &&
 	node.property.name === "assign";
+
+/**
+ * @param {Node} node a callee
+ * @param {string} object object name
+ * @param {string} property method name
+ * @returns {boolean} whether it is `object.property`
+ */
+const isStaticMethod = (node, object, property) =>
+	node.type === "MemberExpression" &&
+	!node.computed &&
+	node.object.type === "Identifier" &&
+	node.object.name === object &&
+	node.property.type === "Identifier" &&
+	node.property.name === property;
+
+/**
+ * What a property descriptor written as an object literal defines.
+ * @param {Node | undefined} descriptor descriptor
+ * @returns {DefineInfo} the accessor and its functions, if the descriptor can be read
+ */
+const describeDescriptor = (descriptor) => {
+	/** @type {DefineInfo} */
+	const info = { accessor: false, closure: undefined };
+
+	if (!descriptor || descriptor.type !== "ObjectExpression") return info;
+
+	for (const property of descriptor.properties) {
+		if (property.type !== "Property") continue;
+
+		const name = keyName(property.key, property.computed);
+
+		if (name !== "get" && name !== "set") continue;
+
+		info.accessor = true;
+
+		if (
+			!info.closure &&
+			(property.value.type === "FunctionExpression" ||
+				property.value.type === "ArrowFunctionExpression")
+		) {
+			info.closure = property.value;
+		}
+	}
+
+	return info;
+};
+
+/**
+ * Properties of `this` that `Object.defineProperty(this, …)`,
+ * `Reflect.defineProperty(this, …)` or `Object.defineProperties(this, …)`
+ * defines.
+ * @param {import("estree").CallExpression} node call
+ * @returns {{ name: string, node: Node, define: DefineInfo }[]} the properties with a static name
+ */
+const definedProperties = (node) => {
+	const { callee } = node;
+	const [target, key, descriptor] = node.arguments;
+
+	if (!target || !isSelf(target)) return [];
+
+	if (
+		isStaticMethod(callee, "Object", "defineProperty") ||
+		isStaticMethod(callee, "Reflect", "defineProperty")
+	) {
+		const name = key && keyName(key, true);
+
+		return name === undefined
+			? []
+			: [
+					{
+						name,
+						node: key,
+						define: describeDescriptor(/** @type {Node} */ (descriptor)),
+					},
+				];
+	}
+
+	if (
+		isStaticMethod(callee, "Object", "defineProperties") &&
+		key &&
+		key.type === "ObjectExpression"
+	) {
+		/** @type {{ name: string, node: Node, define: DefineInfo }[]} */
+		const result = [];
+
+		for (const property of key.properties) {
+			if (property.type !== "Property") continue;
+
+			const name = keyName(property.key, property.computed);
+
+			if (name !== undefined) {
+				result.push({
+					name,
+					node: property.key,
+					define: describeDescriptor(property.value),
+				});
+			}
+		}
+
+		return result;
+	}
+
+	return [];
+};
 
 /**
  * @param {Node | null | undefined} argument argument of a `return`
@@ -204,7 +327,7 @@ const walk = (node, state, events) => {
 				visitPatternDefaults(child.left);
 				visit(child.right, { conditional: true });
 			} else if (child.type === "MemberExpression") {
-				if (child.object.type !== "ThisExpression") visit(child);
+				if (!isSelf(child.object)) visit(child);
 			} else {
 				visitPatternDefaults(child);
 			}
@@ -359,7 +482,7 @@ const walk = (node, state, events) => {
 
 			if (node.left.type !== "MemberExpression") {
 				visitPatternDefaults(node.left);
-			} else if (node.left.object.type !== "ThisExpression") {
+			} else if (!isSelf(node.left.object)) {
 				visit(node.left);
 			}
 
@@ -401,10 +524,35 @@ const walk = (node, state, events) => {
 
 			if (method !== undefined) {
 				events.push({ kind: "call", name: method, node, ...state });
-			} else if (
+			} else if (node.arguments[0] && isSelf(node.arguments[0])) {
+				for (const defined of definedProperties(node)) {
+					events.push({ kind: "assign", ...defined, ...state });
+				}
+			}
+
+			const index = node.arguments.findIndex(isSelf);
+
+			if (
+				index !== -1 &&
+				(callee.type === "Identifier" || callee.type === "MemberExpression") &&
+				!(callee.type === "MemberExpression" && isSelf(callee.object)) &&
+				!isStaticMethod(callee, "Object", "defineProperty") &&
+				!isStaticMethod(callee, "Object", "defineProperties") &&
+				!isStaticMethod(callee, "Reflect", "defineProperty") &&
+				!isObjectAssign(callee)
+			) {
+				events.push({
+					kind: "helper",
+					name: String(index),
+					node: callee,
+					...state,
+				});
+			}
+
+			if (
 				isObjectAssign(callee) &&
 				node.arguments.length > 1 &&
-				node.arguments[0].type === "ThisExpression"
+				isSelf(node.arguments[0])
 			) {
 				for (const source of node.arguments.slice(1)) {
 					if (source.type !== "ObjectExpression") continue;
@@ -448,56 +596,64 @@ const walk = (node, state, events) => {
  * @param {FunctionNode} fn function
  * @param {boolean} deferred whether it runs after the constructor
  * @param {boolean} constructor whether it is the constructor
+ * @param {string | undefined} self the parameter that holds the instance, for a function the instance is passed to
  * @returns {ShapeEvent[]} events, not cached
  */
-const collectFunctionEvents = (fn, deferred, constructor) => {
+const collectFunctionEvents = (fn, deferred, constructor, self) => {
 	/** @type {ShapeEvent[]} */
 	const events = [];
+	const outerSelf = selfName;
 
-	for (const param of fn.params) {
-		// Default parameter values run on some calls only
-		walk(
-			param,
-			{
-				conditional: true,
-				deferred,
-				statement: param,
-				inConstructor: constructor,
-			},
-			events,
-		);
-	}
+	selfName = self;
 
-	if (fn.body.type === "BlockStatement") {
-		let returned = false;
-
-		for (const statement of fn.body.body) {
-			if (
-				walk(
-					statement,
-					{
-						conditional: deferred || returned,
-						deferred,
-						statement,
-						inConstructor: constructor,
-					},
-					events,
-				)
-			) {
-				returned = true;
-			}
+	try {
+		for (const param of fn.params) {
+			// Default parameter values run on some calls only
+			walk(
+				param,
+				{
+					conditional: true,
+					deferred,
+					statement: param,
+					inConstructor: constructor,
+				},
+				events,
+			);
 		}
-	} else {
-		walk(
-			fn.body,
-			{
-				conditional: deferred,
-				deferred,
-				statement: fn.body,
-				inConstructor: constructor,
-			},
-			events,
-		);
+
+		if (fn.body.type === "BlockStatement") {
+			let returned = false;
+
+			for (const statement of fn.body.body) {
+				if (
+					walk(
+						statement,
+						{
+							conditional: deferred || returned,
+							deferred,
+							statement,
+							inConstructor: constructor,
+						},
+						events,
+					)
+				) {
+					returned = true;
+				}
+			}
+		} else {
+			walk(
+				fn.body,
+				{
+					conditional: deferred,
+					deferred,
+					statement: fn.body,
+					inConstructor: constructor,
+				},
+				events,
+			);
+		}
+	} finally {
+		selfName = outerSelf;
 	}
 
 	return events;
@@ -524,7 +680,42 @@ const functionEvents = (fn, deferred = false, constructor = false) => {
 		eventsCache.set(fn, cached);
 	}
 
-	return (cached[key] ??= collectFunctionEvents(fn, deferred, constructor));
+	return (cached[key] ??= collectFunctionEvents(
+		fn,
+		deferred,
+		constructor,
+		undefined,
+	));
+};
+
+/** @type {WeakMap<FunctionNode, ShapeEvent[][]>} */
+const helperEventsCache = new WeakMap();
+
+/**
+ * Shape events of a function the instance is passed to, as in `helper(this)`.
+ * The result is shared: do not change it.
+ * @param {FunctionNode} fn function
+ * @param {number} index index of the parameter that holds the instance
+ * @returns {ShapeEvent[]} events, none when that parameter is not a plain name
+ */
+const helperEvents = (fn, index) => {
+	let cached = helperEventsCache.get(fn);
+
+	if (!cached) {
+		cached = [];
+		helperEventsCache.set(fn, cached);
+	}
+
+	if (cached[index]) return cached[index];
+
+	let param = /** @type {Node | undefined} */ (fn.params[index]);
+
+	if (param?.type === "AssignmentPattern") param = param.left;
+
+	return (cached[index] =
+		param?.type === "Identifier"
+			? collectFunctionEvents(fn, false, false, param.name)
+			: []);
 };
 
 /**
@@ -602,82 +793,132 @@ const classMembers = (body) => {
 const MAX_CALL_DEPTH = 4;
 
 /**
- * Events of the constructor, with the events of the methods it calls as
- * `this.init()` statements in place of those calls.
- * @param {ClassMembers} members class members
- * @returns {ShapeEvent[]} events, in the order they happen
+ * Finds the function a `helper(this)` call calls.
+ * @typedef {(callee: Node, context: unknown) => { fn: FunctionNode, context: unknown } | undefined} ResolveHelper
+ * `context` is what the caller needs to resolve names: the module the
+ * callee is in.
  */
-const constructorEvents = (members) => {
-	if (!members.constructor) return [];
+
+/**
+ * @typedef {object} ExpandOptions
+ * @property {ClassMembers} members class members
+ * @property {boolean} followMethods whether to replace `this.method()` calls with the events of the method
+ * @property {ResolveHelper=} resolveHelper finds the functions of `helper(this)` calls
+ * @property {unknown} context context of the outermost function, for `resolveHelper`
+ */
+
+/**
+ * Replaces the `this.method()` and `helper(this)` calls of a function with
+ * what the methods and helpers do, where they are called.
+ * @param {ShapeEvent[]} events events of the function
+ * @param {ExpandOptions} options options
+ * @returns {ShapeEvent[]} expanded events
+ */
+const expandEvents = (events, options) => {
+	const { members, followMethods, resolveHelper } = options;
+	/** @type {Set<FunctionNode>} functions on the call stack */
+	const seen = new Set();
 
 	/**
-	 * @param {ShapeEvent[]} events events of a function
-	 * @param {Set<FunctionNode>} seen functions on the call stack
-	 * @param {boolean} conditional whether the function itself is called on some paths only
-	 * @param {Node | undefined} statement constructor statement the call is in
-	 * @param {BranchStep[] | undefined} branches sides of `if`/`else` statements the call is on, when it is not otherwise conditional
+	 * @param {ShapeEvent[]} current events of a function
+	 * @param {unknown} context context of that function
+	 * @param {ShapeEvent | undefined} call the call that runs the function, with where it runs
 	 * @returns {ShapeEvent[]} expanded events
 	 */
-	const expand = (events, seen, conditional, statement, branches) => {
+	const expand = (current, context, call) => {
 		/** @type {ShapeEvent[]} */
 		const result = [];
 
-		for (const event of events) {
+		for (const event of current) {
 			/** @type {ShapeEvent} */
-			const located = {
-				...event,
-				conditional: event.conditional || conditional,
-				statement: statement ?? event.statement,
-				// What the method does on all its paths, it does where it is called
-				branches:
-					conditional && !branches
-						? undefined
-						: event.branches
-							? [...(branches ?? []), ...event.branches]
-							: event.conditional
+			const located = call
+				? {
+						...event,
+						conditional: event.conditional || call.conditional,
+						deferred: event.deferred || call.deferred,
+						statement: call.statement,
+						at: call.at ?? event.at,
+						// What the function does on all its paths, it does where it is called
+						branches:
+							call.conditional && !call.branches
 								? undefined
-								: branches,
-			};
+								: event.branches
+									? [...(call.branches ?? []), ...event.branches]
+									: event.conditional
+										? undefined
+										: call.branches,
+					}
+				: event;
 
-			if (event.kind !== "call") {
+			if (event.kind !== "call" && event.kind !== "helper") {
 				result.push(located);
 				continue;
 			}
 
-			const method = members.methods.get(event.name);
+			if (seen.size >= MAX_CALL_DEPTH) continue;
 
-			if (
-				method &&
-				!event.deferred &&
-				!seen.has(method) &&
-				seen.size < MAX_CALL_DEPTH
-			) {
+			if (event.kind === "call") {
+				const method = followMethods
+					? members.methods.get(event.name)
+					: undefined;
+
+				// Only the class's own methods: a helper's `this.x()` is unrelated
+				if (
+					!method ||
+					event.deferred ||
+					seen.has(method) ||
+					context !== options.context
+				) {
+					continue;
+				}
+
 				seen.add(method);
-				result.push(
-					...expand(
-						functionEvents(method),
-						seen,
-						located.conditional,
-						located.statement,
-						located.branches,
-					),
-				);
+				result.push(...expand(functionEvents(method), context, located));
 				seen.delete(method);
+				continue;
 			}
+
+			const helper = resolveHelper?.(event.node, context);
+
+			if (!helper || seen.has(helper.fn)) continue;
+
+			seen.add(helper.fn);
+			result.push(
+				...expand(helperEvents(helper.fn, Number(event.name)), helper.context, {
+					...located,
+					// A helper may be in another file: report at the call
+					at: located.at ?? event.node,
+				}),
+			);
+			seen.delete(helper.fn);
 		}
 
 		return result;
 	};
 
+	return expand(events, options.context, undefined);
+};
+
+/**
+ * Events of the constructor, with the events of the methods it calls as
+ * `this.init()` and of the functions it passes the instance to as
+ * `helper(this)` in place of those calls.
+ * @param {ClassMembers} members class members
+ * @param {ResolveHelper=} resolveHelper finds the functions of `helper(this)` calls
+ * @param {unknown=} context context of the class, for `resolveHelper`
+ * @returns {ShapeEvent[]} events, in the order they happen
+ */
+const constructorEvents = (members, resolveHelper, context) => {
+	if (!members.constructor) return [];
+
 	const fn = members.constructor.value;
 
-	return expand(
-		functionEvents(fn, false, true),
-		new Set([fn]),
-		false,
-		undefined,
-		undefined,
-	);
+	return expandEvents(functionEvents(fn, false, true), {
+		members,
+		followMethods: true,
+		resolveHelper,
+		context,
+	});
 };
 
 /**
@@ -717,16 +958,18 @@ const methodsCalledByConstructor = (members) => {
  * creates on some paths only are included: the class is reported for them, its
  * subclasses are not.
  * @param {ClassBody} body class body
+ * @param {ResolveHelper=} resolveHelper finds the functions of `helper(this)` calls
+ * @param {unknown=} context context of the class, for `resolveHelper`
  * @returns {Set<string>} property names
  */
-const ownProperties = (body) => {
+const ownProperties = (body, resolveHelper, context) => {
 	const members = classMembers(body);
 	const names = new Set([
 		...members.fields.map((field) => field.name),
 		...members.accessors,
 	]);
 
-	for (const event of constructorEvents(members)) {
+	for (const event of constructorEvents(members, resolveHelper, context)) {
 		if (event.kind === "assign" && !event.deferred) names.add(event.name);
 	}
 
@@ -737,6 +980,7 @@ export {
 	childrenOf,
 	classMembers,
 	constructorEvents,
+	expandEvents,
 	functionEvents,
 	keyName,
 	methodsCalledByConstructor,

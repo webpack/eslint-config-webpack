@@ -155,20 +155,23 @@ V8 gives every object a hidden class (its shape), from the properties it has and
 
 - `this.x = …` (also `this.x++`, `Object.assign(this, { x })` and destructuring) in a method, getter, setter, arrow function field or callback, when the constructor and the class fields don't create `x`;
 - `this.x = …` that the constructor runs on some paths only: in an `if` without `else`, a loop, a `try`, after an early `return`, in `&&`, `||` or `?:`. An `if`/`else` (or an `else if` chain) is fine when all its paths create the same properties in the same order;
-- `delete this.x`; assign `undefined` instead.
+- `delete this.x`; assign `undefined` instead;
+- `Object.defineProperty(this, "x", { get, set })` (also `Object.defineProperties` and `Reflect.defineProperty`) when `x` already exists on the instance: turning a property into an accessor switches the instance to slow dictionary mode. Define the accessor instead of creating the property, or on the prototype. Redefining a data property (`{ value, enumerable: false }`) is fine;
+- a getter or setter written in the descriptor (`{ get() { … } }`, `{ get: () => … }`): V8 keys the hidden class of an accessor by its functions, so a new function for every instance puts every instance but the first in dictionary mode. Use a class getter, or one descriptor created once for all instances, with the state in a `WeakMap`.
 
 The suggestions add `this.x = undefined;` first in the constructor (after `super()`), add a constructor when there is none, and replace `delete this.x` with `this.x = undefined`.
 
-Properties created by a parent class count as created, also when the parent is in another file: `extends` is followed through `require()`, `import`, re-exports, `export *`, `module.exports = { … }`, `exports.x = …` and static members (`extends Dependency.Template`), and the import is resolved with `enhanced-resolve`, like webpack does. The files are parsed with the parser of the linted file. Methods the constructor calls as `this.init()` count as part of it, and assigning an accessor (`get`/`set`) calls its setter, so it adds no property. When a parent cannot be read (a mixin, a class in `node_modules`, a file that is not found), any property may come from it: only `delete` is reported then.
+Properties created by a parent class count as created, also when the parent is in another file: `extends` is followed through `require()`, `import`, re-exports, `export *`, `module.exports = { … }`, `exports.x = …` and static members (`extends Dependency.Template`), and the import is resolved with `enhanced-resolve`, like webpack does. The files are parsed with the parser of the linted file. Methods the constructor calls as `this.init()` count as part of it, and so do functions it passes the instance to, as `helper(this)`, in the same file or in another one: what they do to that parameter is reported at the call. Assigning an accessor (`get`/`set`) calls its setter, so it adds no property. When a parent cannot be read (a mixin, a class in `node_modules`, a file that is not found), any property may come from it: only `delete` is reported then.
 
-| Option              | Default | Description                                                                         |
-| ------------------- | ------- | ----------------------------------------------------------------------------------- |
-| `ignoreProperties`  | `[]`    | Regular expressions of property names not to report, e.g. `["^_cache"]`             |
-| `ignoreMethods`     | `[]`    | Regular expressions of methods whose assignments are not checked, e.g. lazy getters |
-| `checkConditional`  | `true`  | Report properties the constructor creates on some paths only                        |
-| `checkDelete`       | `true`  | Report `delete this.x`                                                              |
-| `followNodeModules` | `false` | Also read parent classes from `node_modules`                                        |
-| `maxDepth`          | `10`    | How many parent classes (and re-exports) to follow                                  |
+| Option                | Default | Description                                                                           |
+| --------------------- | ------- | ------------------------------------------------------------------------------------- |
+| `ignoreProperties`    | `[]`    | Regular expressions of property names not to report, e.g. `["^_cache"]`               |
+| `ignoreMethods`       | `[]`    | Regular expressions of methods whose assignments are not checked, e.g. lazy getters   |
+| `checkConditional`    | `true`  | Report properties the constructor creates on some paths only                          |
+| `checkDelete`         | `true`  | Report `delete this.x`                                                                |
+| `checkDefineProperty` | `true`  | Report accessors defined over existing properties, or with new functions per instance |
+| `followNodeModules`   | `false` | Also read parent classes from `node_modules`                                          |
+| `maxDepth`            | `10`    | How many parent classes (and re-exports) to follow                                    |
 
 ##### `eslint --cache`
 
