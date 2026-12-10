@@ -1,5 +1,13 @@
 # Changelog
 
+## 5.2.0
+
+### Minor Changes
+
+- `jsdoc/no-restricted-syntax` reports the Closure nullable forms `?T`, `T?` and `!T`: write `T | null`, or `T`. (by [@alexander-akait](https://github.com/alexander-akait) in [#258](https://github.com/webpack/eslint-config-webpack/pull/258))
+
+- Add `performance/monomorphic-class-shape` (not enabled by default): every property of `this` is created in the constructor or as a class field, on every path, and never deleted, so all instances of a class share one hidden class. Parent classes in other files are found with `enhanced-resolve` and read, and the new `monomorphicCache()` config makes `eslint --cache` lint a subclass again when one of its parents changes. (by [@alexander-akait](https://github.com/alexander-akait) in [#254](https://github.com/webpack/eslint-config-webpack/pull/254))
+
 ## 5.1.1
 
 ### Patch Changes
