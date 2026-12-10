@@ -80,12 +80,13 @@ const isStringLiteralOf = (member, value) =>
 	member.slice(1, -1) === value;
 
 /**
- * Whether `undefined` names the global value, not a local binding.
+ * Whether an identifier names a global, such as `undefined` or `Map`, not a
+ * local binding.
  * @param {import("eslint").SourceCode} sourceCode the source code
- * @param {Expression} identifier the `undefined` identifier
+ * @param {Expression} identifier the identifier
  * @returns {boolean} true when nothing in the file declares it
  */
-const isGlobalUndefined = (sourceCode, identifier) => {
+const isGlobal = (sourceCode, identifier) => {
 	const reference = sourceCode
 		.getScope(identifier)
 		.references.find((ref) => ref.identifier === identifier);
@@ -148,7 +149,7 @@ const isWidenedValue = (sourceCode, init, members) => {
 		case "Identifier":
 			return (
 				init.name === "undefined" &&
-				isGlobalUndefined(sourceCode, init) &&
+				isGlobal(sourceCode, init) &&
 				(accepts("undefined") || members.some((member) => member.endsWith("=")))
 			);
 		case "TemplateLiteral": {
@@ -160,6 +161,36 @@ const isWidenedValue = (sourceCode, init, members) => {
 		}
 		case "ArrayExpression":
 			return init.elements.length === 0;
+		case "NewExpression": {
+			// `new Map()` takes its type arguments from the declared `Map<K, V>`
+			const { callee } = init;
+
+			return (
+				init.arguments.length === 0 &&
+				callee.type === "Identifier" &&
+				isGlobal(sourceCode, callee) &&
+				(accepts(callee.name) ||
+					members.some((member) => member.startsWith(`${callee.name}<`)))
+			);
+		}
+		case "CallExpression": {
+			// `Object.create(null)` is `any`, which every type accepts
+			const { callee } = init;
+			const [argument] = init.arguments;
+
+			return (
+				callee.type === "MemberExpression" &&
+				!callee.computed &&
+				callee.object.type === "Identifier" &&
+				callee.object.name === "Object" &&
+				callee.property.type === "Identifier" &&
+				callee.property.name === "create" &&
+				isGlobal(sourceCode, callee.object) &&
+				init.arguments.length === 1 &&
+				argument.type === "Literal" &&
+				argument.value === null
+			);
+		}
 		default:
 			return false;
 	}

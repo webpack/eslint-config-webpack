@@ -26,7 +26,18 @@ ruleTester.run("prefer-declaration-type", rule, {
 		// A narrowing cast is a real assertion
 		"const module = /** @type {NormalModule} */ (dependency.module);",
 		"const options = /** @type {Options} */ ({});",
-		"const map = /** @type {Map<string, number>} */ (new Map());",
+		// Arguments, an alias or another class may narrow
+		"const keys = /** @type {Set<SourceType>} */ (new Set(Object.keys(a)));",
+		"const cache = /** @type {MergeCache} */ (new WeakMap());",
+		"const map = /** @type {Set<string>} */ (new Map());",
+		"const map = /** @type {MapLike<string>} */ (new Map());",
+		"const map = /** @type {Map<string, number>} */ (new this.Map());",
+		"const Map = Base;\nconst map = /** @type {Map<string, number>} */ (new Map());",
+		"const object = /** @type {Record<string, number>} */ (Object.create(proto));",
+		"const object = /** @type {Record<string, number>} */ (Object.create(null, {}));",
+		"const object = /** @type {Record<string, number>} */ (Reflect.create(null));",
+		"const Object = Base;\nconst object = /** @type {Record<string, number>} */ (Object.create(null));",
+		"function f() {\n\tconst map = /** @type {Map<string, number> | null} */ (new Map());\n\treturn map;\n}",
 		"const items = /** @type {Item[]} */ ([first]);",
 		"let map = /** @type {Map<string, number>} */ (null);",
 		"let value = /** @type {string} */ (undefined);",
@@ -69,6 +80,28 @@ ruleTester.run("prefer-declaration-type", rule, {
 		"const get = () => {\n\tlet value = /** @type {string=} */ (undefined);\n\treturn { value };\n};",
 	],
 	invalid: [
+		{
+			code: "const map = /** @type {Map<string, number>} */ (new Map());",
+			output: "/** @type {Map<string, number>} */\nconst map = new Map();",
+			errors: [error("Map<string, number>", "const", "map")],
+		},
+		{
+			code: "let seen = /** @type {WeakSet<object> | undefined} */ (new WeakSet());",
+			output:
+				"/** @type {WeakSet<object> | undefined} */\nlet seen = new WeakSet();",
+			errors: [error("WeakSet<object> | undefined", "let", "seen")],
+		},
+		{
+			code: "const error = /** @type {Error} */ (new Error());",
+			output: "/** @type {Error} */\nconst error = new Error();",
+			errors: [error("Error", "const", "error")],
+		},
+		{
+			code: "const object = /** @type {Record<string, number>} */ (Object.create(null));",
+			output:
+				"/** @type {Record<string, number>} */\nconst object = Object.create(null);",
+			errors: [error("Record<string, number>", "const", "object")],
+		},
 		{
 			// A type that isn't a union doesn't narrow, so returning it is safe
 			code: "function f() {\n\tconst list = /** @type {Item[]} */ ([]);\n\treturn list;\n}",
