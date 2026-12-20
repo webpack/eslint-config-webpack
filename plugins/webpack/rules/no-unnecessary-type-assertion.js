@@ -112,7 +112,9 @@ export const rule = {
 
 								return fixer.removeRange([
 									comment.getStart(sourceFile),
-									/\S/.test(gap) ? end + gap.length - gap.trimStart().length : start,
+									/\S/.test(gap)
+										? end + gap.length - gap.trimStart().length
+										: start,
 								]);
 							},
 						});
