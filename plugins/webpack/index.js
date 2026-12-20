@@ -5,6 +5,7 @@ import { rule as commentLength } from "./rules/comment-length.js";
 import { rule as formatSchema } from "./rules/format-schema.js";
 import { rule as inheritJsdoc } from "./rules/inherit-jsdoc.js";
 import { rule as noDuplicateImportTag } from "./rules/no-duplicate-import-tag.js";
+import { rule as noUnnecessaryTypeAssertion } from "./rules/no-unnecessary-type-assertion.js";
 import { rule as noUnusedImportTag } from "./rules/no-unused-import-tag.js";
 import { rule as preferDeclarationType } from "./rules/prefer-declaration-type.js";
 import { rule as preferImportTag } from "./rules/prefer-import-tag.js";
@@ -20,6 +21,7 @@ const rules = {
 	"format-schema": formatSchema,
 	"inherit-jsdoc": inheritJsdoc,
 	"no-duplicate-import-tag": noDuplicateImportTag,
+	"no-unnecessary-type-assertion": noUnnecessaryTypeAssertion,
 	"no-unused-import-tag": noUnusedImportTag,
 	"prefer-declaration-type": preferDeclarationType,
 	"prefer-import-tag": preferImportTag,
@@ -100,6 +102,7 @@ const configs = {
 		},
 		rules: {
 			"webpack/inherit-jsdoc": "error",
+			"webpack/no-unnecessary-type-assertion": "error",
 		},
 	},
 };
