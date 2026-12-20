@@ -10,14 +10,15 @@ RuleTester.it = it;
 
 const fixtures = path.join(import.meta.dirname, "fixtures/type-casts");
 
-// The project includes `file.js`; the parser reads each case's code in its place
+// The project includes `file.js`; the project service opens it with each
+// case's code, never reading the empty file on disk
 const ruleTester = new RuleTester({
 	languageOptions: {
 		ecmaVersion: 2024,
 		sourceType: "module",
 		parser: tseslint.parser,
 		parserOptions: {
-			project: "./tsconfig.json",
+			projectService: true,
 			tsconfigRootDir: fixtures,
 		},
 	},
