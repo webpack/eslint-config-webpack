@@ -1,5 +1,7 @@
 /** @import { AST, Rule, Scope } from "eslint" */
 /** @import { Comment, Expression, SourceLocation, VariableDeclaration } from "estree" */
+import { findMovableCasts } from "../utils/declaration-casts.js";
+import { getTypeServices } from "../utils/type-casts.js";
 
 // The whole comment is one `@type` tag: `/** @type {T} */`
 const TYPE_COMMENT = /^\*\s*@type\s*\{([\s\S]*)\}\s*$/;
@@ -266,6 +268,69 @@ export const rule = {
 	},
 	create(context) {
 		const { sourceCode } = context;
+		const services = getTypeServices(sourceCode);
+
+		// The type checker re-checks the file with the casts moved: it decides
+		// alone, so a cast is reported only when its move keeps every type
+		if (services) {
+			const { ts, sourceFile } = services;
+
+			return {
+				Program() {
+					for (const cast of findMovableCasts(
+						services,
+						sourceCode.parserServices.program,
+					)) {
+						const { statement, declaration, node, comment, type } = cast;
+						const start = statement.getStart(sourceFile);
+						const { line, column } = sourceCode.getLocFromIndex(start);
+						const indent = sourceCode.lines[line - 1].slice(0, column);
+						const { expression } = node;
+						const inner = sourceCode.text
+							.slice(expression.getStart(sourceFile), node.end - 1)
+							.trimEnd();
+
+						context.report({
+							loc: {
+								start: sourceCode.getLocFromIndex(
+									declaration.getStart(sourceFile),
+								),
+								end: sourceCode.getLocFromIndex(declaration.end),
+							},
+							messageId: "preferDeclarationType",
+							data: {
+								type,
+								kind:
+									statement.declarationList.flags & ts.NodeFlags.Let
+										? "let"
+										: statement.declarationList.flags & ts.NodeFlags.Const
+											? "const"
+											: "var",
+								name: declaration.name.getText(sourceFile),
+							},
+							// Only a statement opening its line has a line of its own above it
+							fix: /^\s*$/.test(indent)
+								? (fixer) => [
+										fixer.insertTextBeforeRange(
+											[start, start],
+											`${comment.getText(sourceFile)}\n${indent}`,
+										),
+										fixer.replaceTextRange(
+											[comment.getStart(sourceFile), node.end],
+											// Only a comma expression needs its parens as an initializer
+											ts.isBinaryExpression(expression) &&
+												expression.operatorToken.kind ===
+													ts.SyntaxKind.CommaToken
+												? `(${inner})`
+												: inner,
+										),
+									]
+								: null,
+						});
+					}
+				},
+			};
+		}
 
 		return {
 			/**
