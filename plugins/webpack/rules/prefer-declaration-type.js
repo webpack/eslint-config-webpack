@@ -1,13 +1,7 @@
 /** @import { AST, Rule, Scope } from "eslint" */
 /** @import { Comment, Expression, SourceLocation, VariableDeclaration } from "estree" */
-/** @import * as ts from "typescript" */
-/** @import { TypeServices } from "../utils/type-casts.js" */
-
-import {
-	getCastTag,
-	getTypeServices,
-	isVarianceShortcut,
-} from "../utils/type-casts.js";
+import { findMovableCasts } from "../utils/declaration-casts.js";
+import { getTypeServices } from "../utils/type-casts.js";
 
 // The whole comment is one `@type` tag: `/** @type {T} */`
 const TYPE_COMMENT = /^\*\s*@type\s*\{([\s\S]*)\}\s*$/;
@@ -256,85 +250,6 @@ const isWrittenInNestedFunction = (variable) =>
 			reference.from.variableScope !== variable.scope.variableScope,
 	);
 
-/**
- * Whether a declaration could reject the value for an excess property, which
- * a cast never checks. Only a literal has them: an object literal with a key
- * the type lacks, or a literal nested in one, is assumed to.
- * @param {typeof ts} ts TypeScript
- * @param {ts.TypeChecker} checker the type checker
- * @param {ts.Expression} node the value
- * @param {ts.Type} type the type the declaration would check it against
- * @returns {boolean} true when the declaration could reject the value
- */
-const mayHaveExcessProperties = (ts, checker, node, type) => {
-	if (ts.isParenthesizedExpression(node)) {
-		return mayHaveExcessProperties(ts, checker, node.expression, type);
-	}
-
-	if (ts.isConditionalExpression(node)) {
-		return (
-			mayHaveExcessProperties(ts, checker, node.whenTrue, type) ||
-			mayHaveExcessProperties(ts, checker, node.whenFalse, type)
-		);
-	}
-
-	if (ts.isBinaryExpression(node)) {
-		return (
-			mayHaveExcessProperties(ts, checker, node.left, type) ||
-			mayHaveExcessProperties(ts, checker, node.right, type)
-		);
-	}
-
-	/**
-	 * @param {ts.Node} child an element or a property's value
-	 * @returns {boolean} true when it is a literal of its own
-	 */
-	const isNestedLiteral = (child) =>
-		ts.isObjectLiteralExpression(child) || ts.isArrayLiteralExpression(child);
-
-	if (ts.isArrayLiteralExpression(node)) {
-		return node.elements.some(isNestedLiteral);
-	}
-
-	if (!ts.isObjectLiteralExpression(node)) return false;
-
-	return node.properties.some(
-		(property) =>
-			!ts.isPropertyAssignment(property) ||
-			isNestedLiteral(property.initializer) ||
-			(checker.getIndexInfosOfType(type).length === 0 &&
-				!checker.getPropertyOfType(type, property.name.getText())),
-	);
-};
-
-/**
- * Whether type information proves the value fits the cast's type and keeps
- * the same type on the declaration. Both give the value the same contextual
- * type, but only a union narrows to its initializer.
- * @param {TypeServices} services the type information
- * @param {Map<unknown, ts.Node>} nodeMap ESTree nodes to TypeScript nodes
- * @param {Expression} init the initializer inside the cast
- * @returns {boolean} true when the cast can't be a narrowing assertion
- */
-const isWideningCast = ({ ts, checker }, nodeMap, init) => {
-	const cast = nodeMap.get(init);
-	const parent = cast && cast.parent;
-	const tag = parent && getCastTag(ts, parent);
-
-	if (!tag) return false;
-
-	const { expression } = /** @type {ts.ParenthesizedExpression} */ (parent);
-	const asserted = checker.getTypeFromTypeNode(tag.typeExpression.type);
-	const actual = checker.getTypeAtLocation(expression);
-
-	return (
-		(!asserted.isUnion() || asserted === actual) &&
-		!mayHaveExcessProperties(ts, checker, expression, asserted) &&
-		checker.isTypeAssignableTo(actual, asserted) &&
-		!isVarianceShortcut(ts, checker, actual, asserted)
-	);
-};
-
 /** @type {Rule.RuleModule} */
 export const rule = {
 	meta: {
@@ -354,6 +269,68 @@ export const rule = {
 	create(context) {
 		const { sourceCode } = context;
 		const services = getTypeServices(sourceCode);
+
+		// The type checker re-checks the file with the casts moved: it decides
+		// alone, so a cast is reported only when its move keeps every type
+		if (services) {
+			const { ts, sourceFile } = services;
+
+			return {
+				Program() {
+					for (const cast of findMovableCasts(
+						services,
+						sourceCode.parserServices.program,
+					)) {
+						const { statement, declaration, node, comment, type } = cast;
+						const start = statement.getStart(sourceFile);
+						const { line, column } = sourceCode.getLocFromIndex(start);
+						const indent = sourceCode.lines[line - 1].slice(0, column);
+						const { expression } = node;
+						const inner = sourceCode.text
+							.slice(expression.getStart(sourceFile), node.end - 1)
+							.trimEnd();
+
+						context.report({
+							loc: {
+								start: sourceCode.getLocFromIndex(
+									declaration.getStart(sourceFile),
+								),
+								end: sourceCode.getLocFromIndex(declaration.end),
+							},
+							messageId: "preferDeclarationType",
+							data: {
+								type,
+								kind:
+									statement.declarationList.flags & ts.NodeFlags.Let
+										? "let"
+										: statement.declarationList.flags & ts.NodeFlags.Const
+											? "const"
+											: "var",
+								name: declaration.name.getText(sourceFile),
+							},
+							// Only a statement opening its line has a line of its own above it
+							fix: /^\s*$/.test(indent)
+								? (fixer) => [
+										fixer.insertTextBeforeRange(
+											[start, start],
+											`${comment.getText(sourceFile)}\n${indent}`,
+										),
+										fixer.replaceTextRange(
+											[comment.getStart(sourceFile), node.end],
+											// Only a comma expression needs its parens as an initializer
+											ts.isBinaryExpression(expression) &&
+												expression.operatorToken.kind ===
+													ts.SyntaxKind.CommaToken
+												? `(${inner})`
+												: inner,
+										),
+									]
+								: null,
+						});
+					}
+				},
+			};
+		}
 
 		return {
 			/**
@@ -411,19 +388,7 @@ export const rule = {
 
 				const members = getUnionMembers(type);
 
-				if (
-					!isWidenedValue(sourceCode, init, members) &&
-					!(
-						services &&
-						isWideningCast(
-							services,
-							sourceCode.parserServices.esTreeNodeToTSNodeMap,
-							init,
-						)
-					)
-				) {
-					return;
-				}
+				if (!isWidenedValue(sourceCode, init, members)) return;
 
 				const statement =
 					parent.type === "ExportNamedDeclaration" ? parent : node;

@@ -74,6 +74,21 @@ ruleTester.run("no-unnecessary-type-assertion", noUnnecessaryTypeAssertion, {
 	],
 });
 
+/**
+ * @param {string} code the case's code
+ * @param {string} output the code once fixed
+ * @param {string} type the cast's type
+ * @param {string} kind `const`, `let` or `var`
+ * @param {string} name the variable
+ * @returns {import("eslint").RuleTester.InvalidTestCase} the case
+ */
+const moved = (code, output, type, kind, name) => ({
+	code,
+	filename,
+	output,
+	errors: [{ messageId: "preferDeclarationType", data: { type, kind, name } }],
+});
+
 ruleTester.run(
 	"prefer-declaration-type with type information",
 	preferDeclarationType,
@@ -81,86 +96,79 @@ ruleTester.run(
 		valid: [
 			// A narrowing cast is a real assertion
 			valid(`${classes}const a = new A();\nconst b = /** @type {B} */ (a);`),
-			// A declared union would narrow to the initializer's type
-			valid(
-				`${classes}const b = new B();\nconst a = /** @type {A | null} */ (b);`,
-			),
-			// The declaration would check the object literal's excess properties
-			valid(`${classes}const a = /** @type {A} */ ({ a: 1 });`),
 			valid(`${box}const narrowed = /** @type {Box<"a">} */ (box);`),
+			valid('const names = /** @type {const} */ (["a"]);'),
+			valid("let a = /** @type {number | null} */ (\n\t// note\n\tnull\n);"),
 			valid(
-				`${classes}/** @param {boolean} c a condition */\nfunction f(c) {\n\tconst a = /** @type {A} */ (c ? { a: 1 } : new B());\n}`,
+				"/** @type {number | null} */\nlet a = /** @type {number | null} */ (null);",
 			),
-			valid("const list = /** @type {{ a: number }[]} */ ([{ a: 1, b: 2 }]);"),
+			// The declaration would reject the excess property
+			valid("const object = /** @type {{ a: number }} */ ({ a: 1, b: 2 });"),
+			// The declared union narrows to `null`: `a` would be `never` below
 			valid(
-				"const base = { a: 1, b: 2 };\nconst object = /** @type {{ a: number }} */ ({ ...base });",
+				`${classes}let a = /** @type {A | null} */ (null);\nrun(() => {\n\ta = new A();\n});\nif (a) a.constructor;\n/** @param {() => void} f callback */\nfunction run(f) {}`,
 			),
+			// The inferred return type would narrow to `null`
 			valid(
-				`${classes}const b = new B();\nlet a = /** @type {A} */ (b);\nrun(() => {\n\ta = new A();\n});\n/** @param {() => void} f callback */\nfunction run(f) {}`,
+				"function f() {\n\tconst value = /** @type {number | null} */ (null);\n\treturn value;\n}",
 			),
 		],
 		invalid: [
+			moved(
+				`${classes}const b = new B();\nconst a = /** @type {A} */ (b);`,
+				`${classes}const b = new B();\n/** @type {A} */\nconst a = b;`,
+				"A",
+				"const",
+				"a",
+			),
+			moved(
+				"const set = /** @type {Set<string>} */ (new Set());",
+				"/** @type {Set<string>} */\nconst set = new Set();",
+				"Set<string>",
+				"const",
+				"set",
+			),
+			moved(
+				"const object = /** @type {{ a?: number }} */ ({});",
+				"/** @type {{ a?: number }} */\nconst object = {};",
+				"{ a?: number }",
+				"const",
+				"object",
+			),
+			moved(
+				"let a = /** @type {number | null} */ (null);\na = 1;",
+				"/** @type {number | null} */\nlet a = null;\na = 1;",
+				"number | null",
+				"let",
+				"a",
+			),
+			moved(
+				"var pair = /** @type {[number, number]} */ ((0, [1, 2]));",
+				"/** @type {[number, number]} */\nvar pair = (0, [1, 2]);",
+				"[number, number]",
+				"var",
+				"pair",
+			),
+			// Not on a line of its own, so no fix
 			{
-				code: "const object = /** @type {{ a?: number }} */ ({});",
+				code: "if (true) { let a = /** @type {number | null} */ (null); a = 1; }",
 				filename,
-				output: "/** @type {{ a?: number }} */\nconst object = {};",
+				output: null,
 				errors: [
 					{
 						messageId: "preferDeclarationType",
-						data: { type: "{ a?: number }", kind: "const", name: "object" },
+						data: { type: "number | null", kind: "let", name: "a" },
 					},
 				],
 			},
-			{
-				code: "const record = /** @type {Record<string, number>} */ ({ a: 1 });",
-				filename,
-				output:
-					"/** @type {Record<string, number>} */\nconst record = { a: 1 };",
-				errors: [
-					{
-						messageId: "preferDeclarationType",
-						data: {
-							type: "Record<string, number>",
-							kind: "const",
-							name: "record",
-						},
-					},
-				],
-			},
-			{
-				code: `${classes}/** @param {A | undefined} x a value */\nfunction f(x) {\n\tconst list = /** @type {A[]} */ ([x || new B()]);\n}`,
-				filename,
-				output: `${classes}/** @param {A | undefined} x a value */\nfunction f(x) {\n\t/** @type {A[]} */\n\tconst list = [x || new B()];\n}`,
-				errors: [
-					{
-						messageId: "preferDeclarationType",
-						data: { type: "A[]", kind: "const", name: "list" },
-					},
-				],
-			},
-			{
-				code: `${classes}const b = new B();\nconst a = /** @type {A} */ (b);`,
-				filename,
-				output: `${classes}const b = new B();\n/** @type {A} */\nconst a = b;`,
-				errors: [
-					{
-						messageId: "preferDeclarationType",
-						data: { type: "A", kind: "const", name: "a" },
-					},
-				],
-			},
-			{
-				code: "/** @param {string | number} value a value */\nfunction f(value) {\n\tconst copy = /** @type {string | number} */ (value);\n}",
-				filename,
-				output:
-					"/** @param {string | number} value a value */\nfunction f(value) {\n\t/** @type {string | number} */\n\tconst copy = value;\n}",
-				errors: [
-					{
-						messageId: "preferDeclarationType",
-						data: { type: "string | number", kind: "const", name: "copy" },
-					},
-				],
-			},
+			// The outer cast stays (the return type would narrow), the inner one moves
+			moved(
+				'function f() {\n\tconst value = /** @type {number | null} */ (\n\t\t(() => {\n\t\t\tconst inner = /** @type {string | number} */ ("a");\n\t\t\treturn null;\n\t\t})()\n\t);\n\treturn value;\n}',
+				'function f() {\n\tconst value = /** @type {number | null} */ (\n\t\t(() => {\n\t\t\t/** @type {string | number} */\n\t\t\tconst inner = "a";\n\t\t\treturn null;\n\t\t})()\n\t);\n\treturn value;\n}',
+				"string | number",
+				"const",
+				"inner",
+			),
 		],
 	},
 );
