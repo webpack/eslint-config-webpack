@@ -54,10 +54,22 @@ ruleTester.run("no-unnecessary-type-assertion", noUnnecessaryTypeAssertion, {
 		valid(
 			"/** @type {number} */\nlet n = 1;\nfor (;;) {\n\tconst m = /** @type {number} */ (n);\n\tn = m;\n}",
 		),
+		// The extra parens don't stop the loop variable depending on the cast
+		valid(
+			"/** @typedef {{ next: Link | null }} Link */\n/** @type {Link | null} */\nlet n = { next: null };\nwhile (n) {\n\tconst m = (/** @type {Link | null} */ (n.next));\n\tn = m;\n}",
+		),
 		// The comment types the assigned name, not the parenthesized value
 		valid("let x = 1;\n/** @type {number} */\nx = (x);"),
 	],
 	invalid: [
+		{
+			code: "/** @type {number} */\nlet n = 1;\nconst m = /** @type {number} */ /* keep */ (n);",
+			filename,
+			output: "/** @type {number} */\nlet n = 1;\nconst m = /* keep */ (n);",
+			errors: [
+				{ messageId: "unnecessaryTypeAssertion", data: { type: "number" } },
+			],
+		},
 		{
 			code: "/** @type {number} */\nlet n = 1;\nconst m = /** @type {number} */ (n);",
 			filename,
@@ -108,6 +120,10 @@ ruleTester.run(
 			// The declared union narrows to `null`: `a` would be `never` below
 			valid(
 				`${classes}let a = /** @type {A | null} */ (null);\nrun(() => {\n\ta = new A();\n});\nif (a) a.constructor;\n/** @param {() => void} f callback */\nfunction run(f) {}`,
+			),
+			// The exported typedef would narrow to `{ value: null }`
+			valid(
+				"export {};\nconst seed = null;\nconst value = /** @type {number | null} */ (seed);\nconst holder = { value };\n/** @typedef {typeof holder} Holder */",
 			),
 			// The inferred return type would narrow to `null`
 			valid(
@@ -173,3 +189,29 @@ ruleTester.run(
 		],
 	},
 );
+
+const uncheckedFixtures = path.join(
+	import.meta.dirname,
+	"fixtures/type-casts-unchecked",
+);
+
+new RuleTester({
+	languageOptions: {
+		ecmaVersion: 2024,
+		sourceType: "module",
+		parser: tseslint.parser,
+		parserOptions: {
+			projectService: true,
+			tsconfigRootDir: uncheckedFixtures,
+		},
+	},
+}).run("prefer-declaration-type without `checkJs`", preferDeclarationType, {
+	valid: [
+		// The move is checked as if `checkJs` were on: `a` would be `never` below
+		{
+			code: "let a = /** @type {number | null} */ (null);\nrun(() => {\n\ta = 1;\n});\nif (a) a.toFixed();\n/** @param {() => void} f callback */\nfunction run(f) {}",
+			filename: path.join(uncheckedFixtures, "file.js"),
+		},
+	],
+	invalid: [],
+});

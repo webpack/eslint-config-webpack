@@ -16,11 +16,19 @@ import {
  * @returns {boolean} true when removing it can make the variable circular
  */
 const typesLoopVariable = (ts, node) => {
-	const { parent } = node;
+	/** @type {ts.Expression} */
+	let initializer = node;
+
+	// `(/** @type {T} */ (value))` initializes the variable as much as the cast
+	while (ts.isParenthesizedExpression(initializer.parent)) {
+		initializer = initializer.parent;
+	}
+
+	const { parent } = initializer;
 
 	if (
 		!ts.isVariableDeclaration(parent) ||
-		parent.initializer !== node ||
+		parent.initializer !== initializer ||
 		parent.type
 	) {
 		return false;
@@ -96,9 +104,17 @@ export const rule = {
 							},
 							messageId: "unnecessaryTypeAssertion",
 							data: { type: typeNode.getText(sourceFile) },
-							// The parens stay: a formatter drops those no longer needed
-							fix: (fixer) =>
-								fixer.removeRange([comment.getStart(sourceFile), start]),
+							// The parens stay: a formatter drops those no longer needed. Any
+							// other comment before them, a directive say, stays too
+							fix: (fixer) => {
+								const { end } = comment;
+								const gap = sourceFile.text.slice(end, start);
+
+								return fixer.removeRange([
+									comment.getStart(sourceFile),
+									/\S/.test(gap) ? end + gap.length - gap.trimStart().length : start,
+								]);
+							},
 						});
 					}
 				}

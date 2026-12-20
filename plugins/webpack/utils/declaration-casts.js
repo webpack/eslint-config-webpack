@@ -236,7 +236,11 @@ const reachableTypes = (ts, checker, file) => {
 	if (moduleSymbol && moduleSymbol.exports) {
 		// `exports` holds `export=` too, which `getExportsOfModule` leaves out
 		for (const symbol of moduleSymbol.exports.values()) {
-			const type = checker.getTypeOfSymbolAtLocation(symbol, file);
+			// A `@typedef` has no value, so only its declared type shows a change
+			const type =
+				symbol.flags & ts.SymbolFlags.Value
+					? checker.getTypeOfSymbolAtLocation(symbol, file)
+					: checker.getDeclaredTypeOfSymbol(symbol);
 
 			lines.push(`${symbol.name}: ${print(type)}`);
 			printMembers(symbol.name, type);
@@ -309,7 +313,9 @@ export const findMovableCasts = (services, program) => {
 
 	if (casts.length === 0) return casts;
 
-	const options = program.getCompilerOptions();
+	// Without `checkJs` a JavaScript file reports no type errors, so no move
+	// would look unsafe
+	const options = { ...program.getCompilerOptions(), checkJs: true };
 	const host = ts.createCompilerHost(options);
 	const getSourceFile = host.getSourceFile.bind(host);
 	const { fileName } = sourceFile;
