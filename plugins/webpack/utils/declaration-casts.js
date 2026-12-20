@@ -261,7 +261,7 @@ const reachableTypes = (ts, checker, file) => {
 		)) {
 			if (
 				!symbol.declarations ||
-				!symbol.declarations.some((node) => node.getSourceFile() === file)
+				symbol.declarations.every((node) => node.getSourceFile() !== file)
 			) {
 				continue;
 			}
