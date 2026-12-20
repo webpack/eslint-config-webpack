@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.4.0
+
+### Minor Changes
+
+- Add `webpack/no-unnecessary-type-assertion` to `webpack/types`, and let `webpack/prefer-declaration-type` use type information to report more widening casts. (by [@alexander-akait](https://github.com/alexander-akait) in [#261](https://github.com/webpack/eslint-config-webpack/pull/261))
+
 ## 5.3.0
 
 ### Minor Changes
