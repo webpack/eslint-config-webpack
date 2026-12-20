@@ -112,8 +112,12 @@ export const rule = {
 
 								return fixer.removeRange([
 									comment.getStart(sourceFile),
+									// Up to a following comment, never past a line break: a
+									// directive there must keep the line it covers
 									/\S/.test(gap)
-										? end + gap.length - gap.trimStart().length
+										? end +
+											/** @type {RegExpExecArray} */ (/^[ \t]*/.exec(gap))[0]
+												.length
 										: start,
 								]);
 							},

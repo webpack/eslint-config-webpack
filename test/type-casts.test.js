@@ -71,6 +71,16 @@ ruleTester.run("no-unnecessary-type-assertion", noUnnecessaryTypeAssertion, {
 			],
 		},
 		{
+			// The directive stays on its own line, covering what it covered
+			code: "/** @type {number} */\nlet n = 1;\nconst m = /** @type {number} */\n\t// eslint-disable-line no-unused-vars\n\t(n);",
+			filename,
+			output:
+				"/** @type {number} */\nlet n = 1;\nconst m = \n\t// eslint-disable-line no-unused-vars\n\t(n);",
+			errors: [
+				{ messageId: "unnecessaryTypeAssertion", data: { type: "number" } },
+			],
+		},
+		{
 			code: "/** @type {number} */\nlet n = 1;\nconst m = /** @type {number} */ (n);",
 			filename,
 			output: "/** @type {number} */\nlet n = 1;\nconst m = (n);",
@@ -128,6 +138,10 @@ ruleTester.run(
 			// The re-exported binding would narrow to `{ value: null }`
 			valid(
 				"const seed = null;\nconst value = /** @type {number | null} */ (seed);\nconst holder = { value };\nexport { holder };",
+			),
+			// A script's top-level names are globals other files can write
+			valid(
+				"const seed = null;\nconst value = /** @type {number | null} */ (seed);\nconst holder = { value };",
 			),
 			// `@ts-nocheck` hides the error the move would add
 			valid(

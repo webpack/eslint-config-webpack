@@ -253,6 +253,24 @@ const reachableTypes = (ts, checker, file) => {
 			lines.push(`${symbol.name}: ${print(type)}`);
 			printMembers(symbol.name, type);
 		}
+	} else {
+		// A script has no module: its top-level names are globals
+		for (const symbol of checker.getSymbolsInScope(
+			file,
+			ts.SymbolFlags.Value,
+		)) {
+			if (
+				!symbol.declarations ||
+				!symbol.declarations.some((node) => node.getSourceFile() === file)
+			) {
+				continue;
+			}
+
+			const type = checker.getTypeOfSymbolAtLocation(symbol, file);
+
+			lines.push(`${symbol.name}: ${print(type)}`);
+			printMembers(symbol.name, type);
+		}
 	}
 
 	/**
