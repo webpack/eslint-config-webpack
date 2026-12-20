@@ -125,6 +125,18 @@ ruleTester.run(
 			valid(
 				"export {};\nconst seed = null;\nconst value = /** @type {number | null} */ (seed);\nconst holder = { value };\n/** @typedef {typeof holder} Holder */",
 			),
+			// The re-exported binding would narrow to `{ value: null }`
+			valid(
+				"const seed = null;\nconst value = /** @type {number | null} */ (seed);\nconst holder = { value };\nexport { holder };",
+			),
+			// `@ts-nocheck` hides the error the move would add
+			valid(
+				"// @ts-nocheck\nlet a = /** @type {number | null} */ (null);\nrun(() => {\n\ta = 1;\n});\nif (a) a.toFixed();\n/** @param {() => void} f callback */\nfunction run(f) {}",
+			),
+			// The fix would delete the directive between the cast and its parens
+			valid(
+				"const a = /** @type {number | null} */ /* eslint-disable-line no-unused-vars */ (1);",
+			),
 			// The inferred return type would narrow to `null`
 			valid(
 				"function f() {\n\tconst value = /** @type {number | null} */ (null);\n\treturn value;\n}",

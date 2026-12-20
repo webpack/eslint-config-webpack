@@ -49,10 +49,13 @@ const getDeclarationCast = ({ ts, checker, sourceFile }, statement) => {
 		return;
 	}
 
-	// A comment inside the parens has no clear place once they go: a leading
-	// `eslint-disable-next-line` moves off its line, a trailing `//` comment
+	// A comment inside the parens or before them has no clear place once
+	// they go: a directive moves off its line, a trailing `//` comment
 	// swallows the code after it
 	if (
+		/\S/.test(
+			sourceFile.text.slice(tag.parent.end, node.getStart(sourceFile)),
+		) ||
 		/\S/.test(
 			sourceFile.text.slice(
 				node.getStart(sourceFile) + 1,
@@ -236,11 +239,16 @@ const reachableTypes = (ts, checker, file) => {
 	if (moduleSymbol && moduleSymbol.exports) {
 		// `exports` holds `export=` too, which `getExportsOfModule` leaves out
 		for (const symbol of moduleSymbol.exports.values()) {
+			// `export { name }` is an alias, typed only through what it names
+			const target =
+				symbol.flags & ts.SymbolFlags.Alias
+					? checker.getAliasedSymbol(symbol)
+					: symbol;
 			// A `@typedef` has no value, so only its declared type shows a change
 			const type =
-				symbol.flags & ts.SymbolFlags.Value
-					? checker.getTypeOfSymbolAtLocation(symbol, file)
-					: checker.getDeclaredTypeOfSymbol(symbol);
+				target.flags & ts.SymbolFlags.Value
+					? checker.getTypeOfSymbolAtLocation(target, file)
+					: checker.getDeclaredTypeOfSymbol(target);
 
 			lines.push(`${symbol.name}: ${print(type)}`);
 			printMembers(symbol.name, type);
@@ -312,6 +320,15 @@ export const findMovableCasts = (services, program) => {
 	walkInto(casts)(sourceFile);
 
 	if (casts.length === 0) return casts;
+
+	// `@ts-nocheck` outranks `checkJs`, so no move would look unsafe; the
+	// parser records only a real leading pragma, not one in a string
+	const { checkJsDirective } =
+		/** @type {ts.SourceFile & { checkJsDirective?: ts.CheckJsDirective }} */ (
+			sourceFile
+		);
+
+	if (checkJsDirective && !checkJsDirective.enabled) return [];
 
 	// Without `checkJs` a JavaScript file reports no type errors, so no move
 	// would look unsafe
