@@ -109,17 +109,23 @@ export const rule = {
 							fix: (fixer) => {
 								const { end } = comment;
 								const gap = sourceFile.text.slice(end, start);
-
-								return fixer.removeRange([
+								// Only spaces and tabs go: a line break can end a `return`,
+								// and moving a line would change what a directive covers
+								const removed = /\S|[\n\r\u2028\u2029]/.test(gap)
+									? /** @type {RegExpExecArray} */ (/^[ \t]*/.exec(gap))[0]
+											.length
+									: gap.length;
+								const range = /** @type {[number, number]} */ ([
 									comment.getStart(sourceFile),
-									// Up to a following comment, never past a line break: a
-									// directive there must keep the line it covers
-									/\S/.test(gap)
-										? end +
-											/** @type {RegExpExecArray} */ (/^[ \t]*/.exec(gap))[0]
-												.length
-										: start,
+									end + removed,
 								]);
+
+								return fixer.replaceTextRange(
+									range,
+									sourceFile.text
+										.slice(...range)
+										.replaceAll(/[^\n\r\u2028\u2029]/g, ""),
+								);
 							},
 						});
 					}

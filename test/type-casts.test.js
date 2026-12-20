@@ -71,6 +71,26 @@ ruleTester.run("no-unnecessary-type-assertion", noUnnecessaryTypeAssertion, {
 			],
 		},
 		{
+			// The line break ends the `return`: removing it would return `n`
+			code: "/** @param {number} n a number */\nfunction f(n) {\n\treturn /** @type {number} */\n\t(n);\n}",
+			filename,
+			output:
+				"/** @param {number} n a number */\nfunction f(n) {\n\treturn \n\t(n);\n}",
+			errors: [
+				{ messageId: "unnecessaryTypeAssertion", data: { type: "number" } },
+			],
+		},
+		{
+			// A line break inside the comment is kept the same way
+			code: "/** @param {number} n a number */\nfunction f(n) {\n\treturn /**\n\t * @type {number}\n\t */ (n);\n}",
+			filename,
+			output:
+				"/** @param {number} n a number */\nfunction f(n) {\n\treturn \n\n(n);\n}",
+			errors: [
+				{ messageId: "unnecessaryTypeAssertion", data: { type: "number" } },
+			],
+		},
+		{
 			// The directive stays on its own line, covering what it covered
 			code: "/** @type {number} */\nlet n = 1;\nconst m = /** @type {number} */\n\t// eslint-disable-line no-unused-vars\n\t(n);",
 			filename,
