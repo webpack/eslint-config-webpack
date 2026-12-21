@@ -39,8 +39,11 @@ export default defineConfig([
 ### TypeScript 7
 
 typescript-eslint needs the compiler API of TypeScript 6, which TypeScript 7 no longer exposes.
-When the `typescript` your project installs is 7 or newer, this config makes typescript-eslint load the TypeScript 6.0 it bundles instead.
-Your own `tsc` stays on TypeScript 7; only linting uses 6.0.
+This config bundles TypeScript 6.0 in its own `node_modules`, so your `tsc` stays on TypeScript 7.
+
+Wherever a `typescript` request would load TypeScript 7 or newer in the ESLint process, it loads 6.0 instead: the bare `typescript`, and subpaths TypeScript 7 doesn't export, such as `typescript/lib/tsserverlibrary`.
+Subpaths TypeScript 7 exports, such as `typescript/sync`, still load TypeScript 7.
+Other tools running in the same process see the same redirect.
 
 This needs Node.js 22.15 or newer (`module.registerHooks`).
 Import `eslint-config-webpack` before `typescript-eslint` in your ESLint config, so the redirect is in place before typescript-eslint loads.

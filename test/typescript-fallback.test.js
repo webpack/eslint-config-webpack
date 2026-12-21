@@ -20,7 +20,7 @@ const fallback = fileURLToPath(
 );
 
 /**
- * Create a project whose `typescript` exposes only its version, as TypeScript 7 does.
+ * Create a project whose `typescript` exposes only its version and `typescript/sync`, as TypeScript 7 does.
  * @param {string} name project directory name
  * @param {string | undefined} version installed `typescript` version, `undefined` for none
  * @returns {string} project directory
@@ -41,6 +41,7 @@ function createProject(name, version) {
 				version,
 				exports: {
 					".": "./lib/version.cjs",
+					"./sync": "./lib/sync.cjs",
 					"./package.json": "./package.json",
 				},
 			}),
@@ -49,36 +50,44 @@ function createProject(name, version) {
 			path.join(typescript, "lib", "version.cjs"),
 			`module.exports = { version: ${JSON.stringify(version)} };\n`,
 		);
+		fs.writeFileSync(
+			path.join(typescript, "lib", "sync.cjs"),
+			"module.exports = { sync: true };\n",
+		);
 	}
 
 	return project;
 }
 
 /**
- * Install the fallback for `project` in a fresh process, then load `typescript` from it.
+ * Install the fallback in a fresh process, then load `typescript` and two subpaths from `project`.
  * @param {string} project project directory
- * @returns {Promise<{ installed: boolean, version: string | null, compilerApi: boolean }>} what the process saw
+ * @returns {Promise<Record<string, { version: string | null, compilerApi: boolean, sync: boolean } | string>>} what each request loaded, or its error code
  */
 async function loadTypeScript(project) {
 	const script = `
 import module from "node:module";
 import path from "node:path";
-import { installTypeScriptFallback } from ${JSON.stringify(fallback)};
+import ${JSON.stringify(fallback)};
 
-const project = ${JSON.stringify(project)};
-const installed = installTypeScriptFallback(project);
-const requireFrom = module.createRequire(path.join(project, "index.js"));
-let typescript = null;
+const requireFrom = module.createRequire(path.join(${JSON.stringify(project)}, "index.js"));
+const result = {};
 
-try {
-	typescript = requireFrom("typescript");
-} catch {}
+for (const request of ["typescript", "typescript/lib/tsserverlibrary", "typescript/sync"]) {
+	try {
+		const loaded = requireFrom(request);
 
-console.log(JSON.stringify({
-	installed,
-	version: typescript && typescript.version,
-	compilerApi: Boolean(typescript && typescript.createProgram),
-}));
+		result[request] = {
+			version: loaded.version || null,
+			compilerApi: typeof loaded.createProgram === "function",
+			sync: loaded.sync === true,
+		};
+	} catch (error) {
+		result[request] = error.code;
+	}
+}
+
+console.log(JSON.stringify(result));
 `;
 	const { stdout } = await execFileAsync(
 		process.execPath,
@@ -94,21 +103,30 @@ const hasRegisterHooks =
 	typeof (await import("node:module")).default.registerHooks === "function";
 
 describe("typescript fallback", { skip: !hasRegisterHooks }, () => {
-	it("loads the bundled TypeScript 6 in place of TypeScript 7", async () => {
+	it("loads the bundled TypeScript 6.0 in place of TypeScript 7", async () => {
 		const result = await loadTypeScript(createProject("seven", "7.1.2"));
+		const bundled = {
+			version: result.typescript.version,
+			compilerApi: true,
+			sync: false,
+		};
 
-		assert.equal(result.installed, true);
-		assert.match(result.version, /^6\.0\./);
-		assert.equal(result.compilerApi, true);
+		assert.match(bundled.version, /^6\.0\./);
+		assert.deepEqual(result, {
+			typescript: bundled,
+			// typescript-eslint's project service loads it; TypeScript 7 doesn't export it
+			"typescript/lib/tsserverlibrary": bundled,
+			"typescript/sync": { version: null, compilerApi: false, sync: true },
+		});
 	});
 
 	it("keeps the project's TypeScript 6", async () => {
 		const result = await loadTypeScript(createProject("six", "6.0.0"));
 
 		assert.deepEqual(result, {
-			installed: false,
-			version: "6.0.0",
-			compilerApi: false,
+			typescript: { version: "6.0.0", compilerApi: false, sync: false },
+			"typescript/lib/tsserverlibrary": "ERR_PACKAGE_PATH_NOT_EXPORTED",
+			"typescript/sync": { version: null, compilerApi: false, sync: true },
 		});
 	});
 
@@ -116,9 +134,9 @@ describe("typescript fallback", { skip: !hasRegisterHooks }, () => {
 		const result = await loadTypeScript(createProject("none", undefined));
 
 		assert.deepEqual(result, {
-			installed: false,
-			version: null,
-			compilerApi: false,
+			typescript: "MODULE_NOT_FOUND",
+			"typescript/lib/tsserverlibrary": "MODULE_NOT_FOUND",
+			"typescript/sync": "MODULE_NOT_FOUND",
 		});
 	});
 });

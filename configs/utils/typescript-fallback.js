@@ -1,8 +1,8 @@
+import fs from "node:fs";
 import module from "node:module";
-import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-// TODO: remove this file and the `typescript6` dependency once typescript-eslint
+// TODO: remove this file and the bundled `typescript6` dependency once typescript-eslint
 // supports TypeScript 7: https://github.com/typescript-eslint/typescript-eslint/issues/10940
 
 const require = module.createRequire(import.meta.url);
@@ -14,60 +14,73 @@ const { registerHooks } = module;
 /** TypeScript 7 exposes no compiler API at its bare entry, only its version. */
 const FIRST_UNSUPPORTED_MAJOR = 7;
 
+/** TypeScript 6.0, bundled so its `tsc` can't replace the project's in `node_modules/.bin` */
+const FALLBACK = "typescript6";
+
+/** @type {Map<string, boolean>} */
+const unsupportedByManifest = new Map();
+
 /**
- * Resolve `typescript` from `directory` and read its version.
- * @param {string} directory directory the request starts from
- * @returns {{ entry: string, version: string } | undefined} resolved entry and version, or `undefined` without TypeScript
+ * @param {string} manifestUrl URL of a `typescript` package's `package.json`
+ * @returns {boolean} `true` when that TypeScript is 7 or newer
  */
-function resolveTypeScript(directory) {
-	const requireFrom = module.createRequire(path.join(directory, "noop.js"));
+const isUnsupported = (manifestUrl) => {
+	let result = unsupportedByManifest.get(manifestUrl);
+
+	if (result === undefined) {
+		const { version } = JSON.parse(
+			fs.readFileSync(fileURLToPath(manifestUrl), "utf8"),
+		);
+
+		result = Number.parseInt(version, 10) >= FIRST_UNSUPPORTED_MAJOR;
+		unsupportedByManifest.set(manifestUrl, result);
+	}
+
+	return result;
+};
+
+/**
+ * Resolve `typescript` and its subpaths to the bundled TypeScript 6.0 wherever
+ * the requester would get TypeScript 7 or newer, which has no compiler API.
+ * Subpaths TypeScript 7 exports itself, such as `typescript/sync`, stay on it.
+ * @type {import("node:module").ResolveHookSync}
+ */
+const resolve = (specifier, context, nextResolve) => {
+	if (specifier !== "typescript" && !specifier.startsWith("typescript/")) {
+		return nextResolve(specifier, context);
+	}
+
+	let manifestUrl;
 
 	try {
-		return {
-			entry: requireFrom.resolve("typescript"),
-			version: requireFrom("typescript/package.json").version,
-		};
+		manifestUrl = nextResolve("typescript/package.json", context).url;
 	} catch {
-		return undefined;
-	}
-}
-
-/**
- * Make bare `typescript` requests load the bundled TypeScript 6 when the one
- * resolved from `directory` is TypeScript 7 or newer, whose bare entry has no compiler API.
- * @param {string} directory directory typescript-eslint resolves `typescript` from
- * @returns {boolean} `true` when the redirect was installed
- */
-export function installTypeScriptFallback(directory) {
-	if (typeof registerHooks !== "function") return false;
-
-	const resolved = resolveTypeScript(directory);
-
-	if (
-		!resolved ||
-		Number.parseInt(resolved.version, 10) < FIRST_UNSUPPORTED_MAJOR
-	) {
-		return false;
+		return nextResolve(specifier, context);
 	}
 
-	const unsupportedUrl = pathToFileURL(resolved.entry).href;
-	const fallbackUrl = pathToFileURL(require.resolve("typescript6")).href;
+	if (!isUnsupported(manifestUrl)) return nextResolve(specifier, context);
 
-	registerHooks({
-		resolve(specifier, context, nextResolve) {
-			const result = nextResolve(specifier, context);
-
-			if (specifier !== "typescript" || result.url !== unsupportedUrl) {
-				return result;
+	if (specifier !== "typescript") {
+		try {
+			return nextResolve(specifier, context);
+		} catch (error) {
+			// Such as `typescript/lib/tsserverlibrary`, which typescript-eslint's project service loads
+			if (
+				/** @type {NodeJS.ErrnoException} */ (error).code !==
+				"ERR_PACKAGE_PATH_NOT_EXPORTED"
+			) {
+				throw error;
 			}
+		}
+	}
 
-			return { url: fallbackUrl, format: "commonjs", shortCircuit: true };
-		},
-	});
+	return {
+		url: pathToFileURL(
+			require.resolve(`${FALLBACK}${specifier.slice("typescript".length)}`),
+		).href,
+		format: "commonjs",
+		shortCircuit: true,
+	};
+};
 
-	return true;
-}
-
-installTypeScriptFallback(
-	path.dirname(require.resolve("typescript-eslint/package.json")),
-);
+if (typeof registerHooks === "function") registerHooks({ resolve });

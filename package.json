@@ -90,6 +90,7 @@
       "optional": true
     }
   },
+  "bundleDependencies": ["typescript6"],
   "engines": {
     "node": "^22.11.0 || >=24.0.0"
   }
