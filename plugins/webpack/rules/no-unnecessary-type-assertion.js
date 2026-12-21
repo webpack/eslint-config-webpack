@@ -1,6 +1,7 @@
 /** @import { Rule } from "eslint" */
 /** @import * as ts from "typescript" */
 
+import { recordProgram } from "../utils/type-cache.js";
 import {
 	getCastTag,
 	getTypeServices,
@@ -63,6 +64,8 @@ export const rule = {
 	create(context) {
 		const { sourceCode } = context;
 		const services = getTypeServices(sourceCode);
+
+		recordProgram(context);
 
 		if (!services) return {};
 

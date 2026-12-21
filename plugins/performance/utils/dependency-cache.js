@@ -19,6 +19,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { threadId } from "node:worker_threads";
 
 /** @import { Linter } from "eslint" */
 
@@ -67,6 +68,7 @@ const recordPath = (cacheDirectory, file) =>
  * @param {string} cacheDirectory directory of the records
  * @param {string} file linted file
  * @param {{ files: Set<string>, missing: Set<string> }} dependencies its dependencies
+ * @returns {boolean} whether the record on disk now matches
  */
 const writeRecord = (cacheDirectory, file, dependencies) => {
 	const target = recordPath(cacheDirectory, file);
@@ -78,7 +80,7 @@ const writeRecord = (cacheDirectory, file, dependencies) => {
 	try {
 		if (files.length === 0 && missing.length === 0) {
 			fs.rmSync(target, { force: true });
-			return;
+			return true;
 		}
 
 		/** @type {DependencyRecord} */
@@ -86,20 +88,24 @@ const writeRecord = (cacheDirectory, file, dependencies) => {
 		const content = JSON.stringify(record);
 
 		try {
-			if (fs.readFileSync(target, "utf8") === content) return;
+			if (fs.readFileSync(target, "utf8") === content) return true;
 		} catch {
 			// No record yet
 		}
 
 		fs.mkdirSync(cacheDirectory, { recursive: true });
 
-		// Write and rename, so a parallel ESLint worker never reads half a record
-		const temporary = `${target}.${process.pid}.tmp`;
+		// Write and rename, so a parallel ESLint worker never reads half a record;
+		// `--concurrency` workers are threads of one process
+		const temporary = `${target}.${process.pid}.${threadId}.tmp`;
 
 		fs.writeFileSync(temporary, content);
 		fs.renameSync(temporary, target);
+
+		return true;
 	} catch {
 		// The records only make the cache more precise: linting goes on without them
+		return false;
 	}
 };
 
@@ -145,6 +151,50 @@ const readRecords = (cacheDirectory) => {
 };
 
 /**
+ * Creates a function that hashes file contents, reading each file once.
+ * @returns {(file: string) => string} the hash of a file's content, or `-` when it cannot be read
+ */
+const createFileHasher = () => {
+	/** @type {Map<string, string>} */
+	const fileHashes = new Map();
+
+	return (file) => {
+		let hash = fileHashes.get(file);
+
+		if (hash === undefined) {
+			try {
+				hash = crypto
+					.createHash("sha1")
+					.update(fs.readFileSync(file))
+					.digest("hex");
+			} catch {
+				hash = "-";
+			}
+
+			fileHashes.set(file, hash);
+		}
+
+		return hash;
+	};
+};
+
+/**
+ * Adds the current state of a record's dependencies to a hash.
+ * @param {crypto.Hash} hash the hash to update
+ * @param {DependencyRecord} record the record
+ * @param {(file: string) => string} hashFile hashes a file's content
+ */
+const hashRecord = (hash, record, hashFile) => {
+	for (const file of record.files) {
+		hash.update(`${file}\0${hashFile(file)}\n`);
+	}
+
+	for (const file of record.missing) {
+		hash.update(`${file}\0${fs.existsSync(file) ? "+" : "-"}\n`);
+	}
+};
+
+/**
  * Escapes a path for a glob pattern.
  * @param {string} value relative path
  * @returns {string} pattern that matches only that path
@@ -179,31 +229,7 @@ const monomorphicCache = (options = {}) => {
 		},
 	];
 
-	/** @type {Map<string, string>} */
-	const fileHashes = new Map();
-
-	/**
-	 * @param {string} file dependency
-	 * @returns {string} hash of its content, or `-` when it cannot be read
-	 */
-	const hashFile = (file) => {
-		let hash = fileHashes.get(file);
-
-		if (hash === undefined) {
-			try {
-				hash = crypto
-					.createHash("sha1")
-					.update(fs.readFileSync(file))
-					.digest("hex");
-			} catch {
-				hash = "-";
-			}
-
-			fileHashes.set(file, hash);
-		}
-
-		return hash;
-	};
+	const hashFile = createFileHasher();
 
 	for (const record of readRecords(cacheDirectory)) {
 		const relative = path.relative(cwd, record.file);
@@ -218,14 +244,7 @@ const monomorphicCache = (options = {}) => {
 
 		const hash = crypto.createHash("sha1");
 
-		for (const file of record.files) {
-			hash.update(`${file}\0${hashFile(file)}\n`);
-		}
-
-		for (const file of record.missing) {
-			hash.update(`${file}\0${fs.existsSync(file) ? "+" : "-"}\n`);
-		}
-
+		hashRecord(hash, record, hashFile);
 		configs.push({
 			name: `performance/monomorphic-class-shape/cache/${relative}`,
 			files: [escapeGlob(relative.split(path.sep).join("/"))],
@@ -239,7 +258,10 @@ const monomorphicCache = (options = {}) => {
 export {
 	CACHE_DIRECTORY_SETTING,
 	DEPENDENCIES_SETTING,
+	createFileHasher,
 	defaultCacheDirectory,
+	hashRecord,
 	monomorphicCache,
+	readRecords,
 	writeRecord,
 };

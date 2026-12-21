@@ -1,6 +1,7 @@
 /** @import { AST, Rule, Scope } from "eslint" */
 /** @import { Comment, Expression, SourceLocation, VariableDeclaration } from "estree" */
 import { findMovableCasts } from "../utils/declaration-casts.js";
+import { recordProgram } from "../utils/type-cache.js";
 import { getTypeServices } from "../utils/type-casts.js";
 
 // The whole comment is one `@type` tag: `/** @type {T} */`
@@ -269,6 +270,8 @@ export const rule = {
 	create(context) {
 		const { sourceCode } = context;
 		const services = getTypeServices(sourceCode);
+
+		recordProgram(context);
 
 		// The type checker re-checks the file with the casts moved: it decides
 		// alone, so a cast is reported only when its move keeps every type
