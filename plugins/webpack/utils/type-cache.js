@@ -7,7 +7,8 @@
  * files, so:
  *
  * 1. While linting, the rules that read types write, once per TypeScript
- * program, the files the program read (`recordProgram`).
+ * program, the files the program read, its configuration files and the
+ * nearest `package.json` of each (`recordProgram`).
  * 2. `typedCache()`, called in `eslint.config.js` on every run, reads those
  * records and gives the typed files a setting with the hash of the current
  * state of every recorded file.
@@ -16,6 +17,7 @@
  */
 
 import crypto from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
 import {
 	createFileHasher,
@@ -32,12 +34,37 @@ const CACHE_DIRECTORY_SETTING = "webpack/types/cache";
 /** Setting with the hash of every file the recorded programs read */
 const SOURCES_SETTING = "webpack/types/sources";
 
-/** @type {WeakSet<ts.Program>} */
-const recordedPrograms = new WeakSet();
+/** @type {WeakMap<ts.Program, Set<string>>} */
+const recordedPrograms = new WeakMap();
+
+/** @type {Map<string, string | null>} */
+const packageJsonByDirectory = new Map();
 
 /**
- * Stores the files a linted file's TypeScript program read, once per program,
- * when `typedCache()` enabled the records.
+ * @param {string} directory a directory
+ * @returns {string | null} the nearest `package.json` at or above it, which module resolution reads
+ */
+const findPackageJson = (directory) => {
+	let result = packageJsonByDirectory.get(directory);
+
+	if (result === undefined) {
+		const candidate = path.join(directory, "package.json");
+		const parent = path.dirname(directory);
+
+		result = fs.existsSync(candidate)
+			? candidate
+			: parent === directory
+				? null
+				: findPackageJson(parent);
+		packageJsonByDirectory.set(directory, result);
+	}
+
+	return result;
+};
+
+/**
+ * Stores the files a linted file's TypeScript program read, once per program
+ * and records directory, when `typedCache()` enabled the records.
  * @param {Rule.RuleContext} context the rule context
  */
 const recordProgram = (context) => {
@@ -46,24 +73,43 @@ const recordProgram = (context) => {
 		context.sourceCode.parserServices?.program
 	);
 
-	if (
-		typeof cacheDirectory !== "string" ||
-		!program ||
-		recordedPrograms.has(program)
-	) {
-		return;
+	if (typeof cacheDirectory !== "string" || !program) return;
+
+	let directories = recordedPrograms.get(program);
+
+	if (!directories) {
+		directories = new Set();
+		recordedPrograms.set(program, directories);
 	}
 
-	recordedPrograms.add(program);
+	if (directories.has(cacheDirectory)) return;
 
-	const configFile = program.getCompilerOptions().configFilePath;
+	directories.add(cacheDirectory);
+
+	const options = program.getCompilerOptions();
+	const configFile = options.configFilePath;
 	/** @type {Set<string>} */
 	const files = new Set();
 
+	// The configuration files the options came from, `extends` included
 	if (typeof configFile === "string") files.add(path.resolve(configFile));
 
+	const config = /** @type {ts.TsConfigSourceFile | undefined} */ (
+		options.configFile
+	);
+
+	for (const file of config?.extendedSourceFiles ?? []) {
+		files.add(path.resolve(file));
+	}
+
 	for (const sourceFile of program.getSourceFiles()) {
-		files.add(path.resolve(sourceFile.fileName));
+		const file = path.resolve(sourceFile.fileName);
+		const packageJson = findPackageJson(path.dirname(file));
+
+		files.add(file);
+
+		// Its `types`, `exports` or `type` field decides what resolves here
+		if (packageJson) files.add(packageJson);
 	}
 
 	// A program without a configuration file is inferred for the linted file
@@ -104,7 +150,8 @@ const typedCache = (options = {}) => {
 	for (const record of readRecords(cacheDirectory).toSorted((a, b) =>
 		a.file < b.file ? -1 : a.file > b.file ? 1 : 0,
 	)) {
-		hash.update(`${record.file}\n`);
+		// `writeRecord` leaves the key out of `files`: it is the `tsconfig.json`
+		hash.update(`${record.file}\0${hashFile(record.file)}\n`);
 		hashRecord(hash, record, hashFile);
 	}
 

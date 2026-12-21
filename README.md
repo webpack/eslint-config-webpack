@@ -291,7 +291,7 @@ changing.
 
 The rules that read types (`webpack/inherit-jsdoc`, `webpack/no-unnecessary-type-assertion` and `webpack/prefer-declaration-type`) depend on other files: when only a type in an imported file changes, `eslint --cache` would keep the old result of the files that use it. `typedCache()` fixes that the same way `monomorphicCache()` does:
 
-1. While linting, each of these rules writes, once per TypeScript program, the files the program read and its `tsconfig.json`, to `node_modules/.cache/eslint-config-webpack/types` (or `cacheDirectory`). Without `typedCache()` in the config, it writes nothing.
+1. While linting, each of these rules writes, once per TypeScript program, the files the program read, its `tsconfig.json` and the configurations it extends, and the nearest `package.json` of each file, to `node_modules/.cache/eslint-config-webpack/types` (or `cacheDirectory`). Without `typedCache()` in the config, it writes nothing.
 2. On every run, `typedCache()` reads them and gives the files matching `files` one setting with the hash of the current content of every recorded file.
 3. So when any of them changes, every typed file is linted again; an unchanged project keeps every cached result.
 
