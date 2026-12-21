@@ -7,8 +7,8 @@
  * files, so:
  *
  * 1. While linting, the rules that read types write, once per TypeScript
- * program, the files the program read, its configuration files and the
- * nearest `package.json` of each (`recordProgram`).
+ * program, the files the program read, its configuration files and every
+ * `package.json` above each (`recordProgram`).
  * 2. `typedCache()`, called in `eslint.config.js` on every run, reads those
  * records and gives the typed files a setting with the hash of the current
  * state of every recorded file.
@@ -37,26 +37,23 @@ const SOURCES_SETTING = "webpack/types/sources";
 /** @type {WeakMap<ts.Program, Set<string>>} */
 const recordedPrograms = new WeakMap();
 
-/** @type {Map<string, string | null>} */
-const packageJsonByDirectory = new Map();
+/** @type {Map<string, string[]>} */
+const packageJsonsByDirectory = new Map();
 
 /**
  * @param {string} directory a directory
- * @returns {string | null} the nearest `package.json` at or above it, which module resolution reads
+ * @returns {string[]} every `package.json` at or above it: an outer one can pick the file through its `types` or `exports`
  */
-const findPackageJson = (directory) => {
-	let result = packageJsonByDirectory.get(directory);
+const findPackageJsons = (directory) => {
+	let result = packageJsonsByDirectory.get(directory);
 
 	if (result === undefined) {
 		const candidate = path.join(directory, "package.json");
 		const parent = path.dirname(directory);
+		const above = parent === directory ? [] : findPackageJsons(parent);
 
-		result = fs.existsSync(candidate)
-			? candidate
-			: parent === directory
-				? null
-				: findPackageJson(parent);
-		packageJsonByDirectory.set(directory, result);
+		result = fs.existsSync(candidate) ? [candidate, ...above] : above;
+		packageJsonsByDirectory.set(directory, result);
 	}
 
 	return result;
@@ -84,8 +81,6 @@ const recordProgram = (context) => {
 
 	if (directories.has(cacheDirectory)) return;
 
-	directories.add(cacheDirectory);
-
 	const options = program.getCompilerOptions();
 	const configFile = options.configFilePath;
 	/** @type {Set<string>} */
@@ -104,22 +99,28 @@ const recordProgram = (context) => {
 
 	for (const sourceFile of program.getSourceFiles()) {
 		const file = path.resolve(sourceFile.fileName);
-		const packageJson = findPackageJson(path.dirname(file));
 
 		files.add(file);
 
-		// Its `types`, `exports` or `type` field decides what resolves here
-		if (packageJson) files.add(packageJson);
+		// Their `types`, `exports` or `type` fields decide what resolves here
+		for (const packageJson of findPackageJsons(path.dirname(file))) {
+			files.add(packageJson);
+		}
 	}
 
 	// A program without a configuration file is inferred for the linted file
-	writeRecord(
-		cacheDirectory,
-		typeof configFile === "string"
-			? path.resolve(configFile)
-			: context.physicalFilename,
-		{ files, missing: new Set() },
-	);
+	// A failed write is tried again with the program's next file
+	if (
+		writeRecord(
+			cacheDirectory,
+			typeof configFile === "string"
+				? path.resolve(configFile)
+				: context.physicalFilename,
+			{ files, missing: new Set() },
+		)
+	) {
+		directories.add(cacheDirectory);
+	}
 };
 
 /**

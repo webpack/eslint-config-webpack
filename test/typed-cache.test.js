@@ -142,6 +142,41 @@ describe("typed rules with `eslint --cache`", () => {
 		assert.deepEqual(await lint(root, true), { "use.js": 1, "value.js": 0 });
 	});
 
+	it("lints a file again when an outer `package.json` resolves another file", async () => {
+		const root = project("outer-package-json");
+		const pkg = path.join(root, "pkg");
+		const dist = path.join(pkg, "dist");
+
+		fs.mkdirSync(dist, { recursive: true });
+		fs.writeFileSync(path.join(pkg, "index.js"), "module.exports = 1;\n");
+		fs.writeFileSync(
+			path.join(dist, "wide.d.ts"),
+			"declare const x: string | number;\nexport = x;\n",
+		);
+		fs.writeFileSync(
+			path.join(dist, "narrow.d.ts"),
+			"declare const x: string;\nexport = x;\n",
+		);
+		// The nearest `package.json` of the declaration files picks nothing
+		fs.writeFileSync(path.join(dist, "package.json"), "{}");
+		fs.writeFileSync(
+			path.join(pkg, "package.json"),
+			JSON.stringify({ types: "dist/wide.d.ts" }),
+		);
+		fs.writeFileSync(
+			path.join(root, "use.js"),
+			'const value = require("./pkg");\n\nmodule.exports = /** @type {string} */ (value);\n',
+		);
+
+		await warmUp(root);
+		change(
+			path.join(pkg, "package.json"),
+			JSON.stringify({ types: "dist/narrow.d.ts" }),
+		);
+
+		assert.deepEqual(await lint(root, true), { "use.js": 1, "value.js": 0 });
+	});
+
 	it("lints a file again when a `package.json` resolves another file", async () => {
 		const root = project("package-json");
 		const pkg = path.join(root, "pkg");

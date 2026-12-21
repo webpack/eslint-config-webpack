@@ -67,6 +67,7 @@ const recordPath = (cacheDirectory, file) =>
  * @param {string} cacheDirectory directory of the records
  * @param {string} file linted file
  * @param {{ files: Set<string>, missing: Set<string> }} dependencies its dependencies
+ * @returns {boolean} whether the record on disk now matches
  */
 const writeRecord = (cacheDirectory, file, dependencies) => {
 	const target = recordPath(cacheDirectory, file);
@@ -78,7 +79,7 @@ const writeRecord = (cacheDirectory, file, dependencies) => {
 	try {
 		if (files.length === 0 && missing.length === 0) {
 			fs.rmSync(target, { force: true });
-			return;
+			return true;
 		}
 
 		/** @type {DependencyRecord} */
@@ -86,7 +87,7 @@ const writeRecord = (cacheDirectory, file, dependencies) => {
 		const content = JSON.stringify(record);
 
 		try {
-			if (fs.readFileSync(target, "utf8") === content) return;
+			if (fs.readFileSync(target, "utf8") === content) return true;
 		} catch {
 			// No record yet
 		}
@@ -98,8 +99,11 @@ const writeRecord = (cacheDirectory, file, dependencies) => {
 
 		fs.writeFileSync(temporary, content);
 		fs.renameSync(temporary, target);
+
+		return true;
 	} catch {
 		// The records only make the cache more precise: linting goes on without them
+		return false;
 	}
 };
 
