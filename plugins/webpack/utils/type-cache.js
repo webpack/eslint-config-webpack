@@ -37,20 +37,21 @@ const SOURCES_SETTING = "webpack/types/sources";
 /** @type {WeakMap<ts.Program, Set<string>>} */
 const recordedPrograms = new WeakMap();
 
-/** @type {Map<string, string[]>} */
-const packageJsonsByDirectory = new Map();
-
 /**
  * @param {string} directory a directory
+ * @param {Map<string, string[]>} packageJsonsByDirectory the lookups made while recording one program, so a later program sees files created since
  * @returns {string[]} every `package.json` at or above it: an outer one can pick the file through its `types` or `exports`
  */
-const findPackageJsons = (directory) => {
+const findPackageJsons = (directory, packageJsonsByDirectory) => {
 	let result = packageJsonsByDirectory.get(directory);
 
 	if (result === undefined) {
 		const candidate = path.join(directory, "package.json");
 		const parent = path.dirname(directory);
-		const above = parent === directory ? [] : findPackageJsons(parent);
+		const above =
+			parent === directory
+				? []
+				: findPackageJsons(parent, packageJsonsByDirectory);
 
 		result = fs.existsSync(candidate) ? [candidate, ...above] : above;
 		packageJsonsByDirectory.set(directory, result);
@@ -97,13 +98,19 @@ const recordProgram = (context) => {
 		files.add(path.resolve(file));
 	}
 
+	/** @type {Map<string, string[]>} */
+	const packageJsonsByDirectory = new Map();
+
 	for (const sourceFile of program.getSourceFiles()) {
 		const file = path.resolve(sourceFile.fileName);
 
 		files.add(file);
 
 		// Their `types`, `exports` or `type` fields decide what resolves here
-		for (const packageJson of findPackageJsons(path.dirname(file))) {
+		for (const packageJson of findPackageJsons(
+			path.dirname(file),
+			packageJsonsByDirectory,
+		)) {
 			files.add(packageJson);
 		}
 	}

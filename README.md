@@ -306,7 +306,7 @@ export default defineConfig([
 ]);
 ```
 
-Spread it last, with `cwd` set to the directory of the config file and `files` set to the files linted with type information (by default, every file). The first run writes the records and the second run lints every typed file once more, as the setting appears. A file a program failed to resolve is not recorded, so creating it is not seen until a recorded file changes.
+Spread it last, with `cwd` set to the directory of the config file and `files` set to the files linted with type information (by default, every file). The first run writes the records and the second run lints every typed file once more, as the setting appears. A file a program failed to resolve, or a new file a `tsconfig.json` `include` pattern now matches (such as an ambient declaration), is not recorded, so creating it is not seen until a recorded file changes.
 
 [npm]: https://img.shields.io/npm/v/eslint-config-webpack.svg
 [npm-url]: https://npmjs.com/package/eslint-config-webpack

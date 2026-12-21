@@ -19,6 +19,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { threadId } from "node:worker_threads";
 
 /** @import { Linter } from "eslint" */
 
@@ -94,8 +95,9 @@ const writeRecord = (cacheDirectory, file, dependencies) => {
 
 		fs.mkdirSync(cacheDirectory, { recursive: true });
 
-		// Write and rename, so a parallel ESLint worker never reads half a record
-		const temporary = `${target}.${process.pid}.tmp`;
+		// Write and rename, so a parallel ESLint worker never reads half a record;
+		// `--concurrency` workers are threads of one process
+		const temporary = `${target}.${process.pid}.${threadId}.tmp`;
 
 		fs.writeFileSync(temporary, content);
 		fs.renameSync(temporary, target);
