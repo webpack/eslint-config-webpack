@@ -210,6 +210,35 @@ describe("typed rules with `eslint --cache`", () => {
 		assert.deepEqual(await lint(root, true), { "use.js": 1, "value.js": 0 });
 	});
 
+	it("lints a file again when a new `package.json` resolves another file", async () => {
+		const root = project("new-package-json");
+		const pkg = path.join(root, "pkg");
+
+		fs.mkdirSync(pkg);
+		fs.writeFileSync(path.join(pkg, "index.js"), "module.exports = 1;\n");
+		fs.writeFileSync(
+			path.join(pkg, "index.d.ts"),
+			"declare const x: string | number;\nexport = x;\n",
+		);
+		fs.writeFileSync(
+			path.join(pkg, "narrow.d.ts"),
+			"declare const x: string;\nexport = x;\n",
+		);
+		fs.writeFileSync(
+			path.join(root, "use.js"),
+			'const value = require("./pkg");\n\nmodule.exports = /** @type {string} */ (value);\n',
+		);
+
+		await warmUp(root);
+		// No recorded file changes: the new manifest only redirects the import
+		fs.writeFileSync(
+			path.join(pkg, "package.json"),
+			JSON.stringify({ types: "narrow.d.ts" }),
+		);
+
+		assert.deepEqual(await lint(root, true), { "use.js": 1, "value.js": 0 });
+	});
+
 	it("keeps a stale result without `typedCache()`", async () => {
 		const root = project("without-helper");
 

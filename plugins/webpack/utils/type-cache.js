@@ -17,7 +17,6 @@
  */
 
 import crypto from "node:crypto";
-import fs from "node:fs";
 import path from "node:path";
 import {
 	createFileHasher,
@@ -40,7 +39,7 @@ const recordedPrograms = new WeakMap();
 /**
  * @param {string} directory a directory
  * @param {Map<string, string[]>} packageJsonsByDirectory the lookups made while recording one program, so a later program sees files created since
- * @returns {string[]} every `package.json` at or above it: an outer one can pick the file through its `types` or `exports`
+ * @returns {string[]} every `package.json` path at or above it, created or not: an outer one can pick the file through its `types` or `exports`
  */
 const findPackageJsons = (directory, packageJsonsByDirectory) => {
 	let result = packageJsonsByDirectory.get(directory);
@@ -53,7 +52,7 @@ const findPackageJsons = (directory, packageJsonsByDirectory) => {
 				? []
 				: findPackageJsons(parent, packageJsonsByDirectory);
 
-		result = fs.existsSync(candidate) ? [candidate, ...above] : above;
+		result = [candidate, ...above];
 		packageJsonsByDirectory.set(directory, result);
 	}
 
