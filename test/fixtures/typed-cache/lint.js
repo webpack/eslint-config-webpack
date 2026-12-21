@@ -38,7 +38,10 @@ process.stdout.write(
 		Object.fromEntries(
 			results.map((result) => [
 				path.basename(result.filePath),
-				result.messages.length,
+				// A fatal parse error has no rule ID; name it, so it can't pass for a report
+				result.messages.map((message) =>
+					message.fatal ? "fatal" : message.ruleId,
+				),
 			]),
 		),
 	),

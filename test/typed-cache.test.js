@@ -9,6 +9,8 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 
+const REDUNDANT_CAST = "webpack/no-unnecessary-type-assertion";
+
 const directory = fs.realpathSync(
 	fs.mkdtempSync(path.join(os.tmpdir(), "typed-cache-")),
 );
@@ -42,7 +44,7 @@ const NULLABLE = VALUE.replace("string | number", "string | null");
  * `typescript-eslint` keeps its programs between runs in one process.
  * @param {string} project project directory
  * @param {boolean} withHelper whether the config uses `typedCache()`
- * @returns {Promise<Record<string, number>>} reported casts per file
+ * @returns {Promise<Record<string, (string | null)[]>>} rule IDs of the messages per file, `"fatal"` for a parse error
  */
 const lint = async (project, withHelper) => {
 	const { stdout } = await execFileAsync(
@@ -106,9 +108,9 @@ const narrow = (root) => {
  * @param {string} root project directory
  */
 const warmUp = async (root) => {
-	assert.deepEqual(await lint(root, true), { "use.js": 0, "value.js": 0 });
+	assert.deepEqual(await lint(root, true), { "use.js": [], "value.js": [] });
 	// The second run is the first to read the records
-	assert.deepEqual(await lint(root, true), { "use.js": 0, "value.js": 0 });
+	assert.deepEqual(await lint(root, true), { "use.js": [], "value.js": [] });
 };
 
 describe("typed rules with `eslint --cache`", () => {
@@ -118,7 +120,10 @@ describe("typed rules with `eslint --cache`", () => {
 		await warmUp(root);
 		narrow(root);
 
-		assert.deepEqual(await lint(root, true), { "use.js": 1, "value.js": 0 });
+		assert.deepEqual(await lint(root, true), {
+			"use.js": [REDUNDANT_CAST],
+			"value.js": [],
+		});
 	});
 
 	it("lints a file again when `tsconfig.json` changes", async () => {
@@ -130,7 +135,10 @@ describe("typed rules with `eslint --cache`", () => {
 			TSCONFIG.replace('"noEmit":true', '"noEmit":true,"strict":false'),
 		);
 
-		assert.deepEqual(await lint(root, true), { "use.js": 1, "value.js": 0 });
+		assert.deepEqual(await lint(root, true), {
+			"use.js": [REDUNDANT_CAST],
+			"value.js": [],
+		});
 	});
 
 	it("lints a file again when a configuration it extends changes", async () => {
@@ -139,7 +147,10 @@ describe("typed rules with `eslint --cache`", () => {
 		await warmUp(root);
 		change(path.join(root, "base.json"), BASE.replace("true", "false"));
 
-		assert.deepEqual(await lint(root, true), { "use.js": 1, "value.js": 0 });
+		assert.deepEqual(await lint(root, true), {
+			"use.js": [REDUNDANT_CAST],
+			"value.js": [],
+		});
 	});
 
 	it("lints a file again when an outer `package.json` resolves another file", async () => {
@@ -174,7 +185,10 @@ describe("typed rules with `eslint --cache`", () => {
 			JSON.stringify({ types: "dist/narrow.d.ts" }),
 		);
 
-		assert.deepEqual(await lint(root, true), { "use.js": 1, "value.js": 0 });
+		assert.deepEqual(await lint(root, true), {
+			"use.js": [REDUNDANT_CAST],
+			"value.js": [],
+		});
 	});
 
 	it("lints a file again when a `package.json` resolves another file", async () => {
@@ -207,7 +221,10 @@ describe("typed rules with `eslint --cache`", () => {
 			JSON.stringify({ types: "narrow.d.ts" }),
 		);
 
-		assert.deepEqual(await lint(root, true), { "use.js": 1, "value.js": 0 });
+		assert.deepEqual(await lint(root, true), {
+			"use.js": [REDUNDANT_CAST],
+			"value.js": [],
+		});
 	});
 
 	it("lints a file again when a new `package.json` resolves another file", async () => {
@@ -236,18 +253,21 @@ describe("typed rules with `eslint --cache`", () => {
 			JSON.stringify({ types: "narrow.d.ts" }),
 		);
 
-		assert.deepEqual(await lint(root, true), { "use.js": 1, "value.js": 0 });
+		assert.deepEqual(await lint(root, true), {
+			"use.js": [REDUNDANT_CAST],
+			"value.js": [],
+		});
 	});
 
 	it("keeps a stale result without `typedCache()`", async () => {
 		const root = project("without-helper");
 
-		assert.deepEqual(await lint(root, false), { "use.js": 0, "value.js": 0 });
+		assert.deepEqual(await lint(root, false), { "use.js": [], "value.js": [] });
 
 		narrow(root);
 
 		// What the helper is for: ESLint did not lint `use.js` again
-		assert.deepEqual(await lint(root, false), { "use.js": 0, "value.js": 0 });
+		assert.deepEqual(await lint(root, false), { "use.js": [], "value.js": [] });
 	});
 
 	it("writes no records without `typedCache()`", async () => {
