@@ -60,7 +60,10 @@ const resolve = (specifier, context, nextResolve) => {
 
 	if (!isUnsupported(manifestUrl)) return nextResolve(specifier, context);
 
-	if (specifier !== "typescript") {
+	if (specifier === "typescript") {
+		// A broken TypeScript 7 install still fails as it would without this hook
+		nextResolve(specifier, context);
+	} else {
 		try {
 			return nextResolve(specifier, context);
 		} catch (error) {

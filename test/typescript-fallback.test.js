@@ -133,6 +133,18 @@ describe("typescript fallback", { skip: !hasRegisterHooks }, () => {
 		});
 	});
 
+	it("keeps the error of a broken TypeScript 7 install", async () => {
+		const project = createProject("broken", "7.1.2");
+
+		fs.rmSync(
+			path.join(project, "node_modules", "typescript", "lib", "version.cjs"),
+		);
+
+		const result = await loadTypeScript(project);
+
+		assert.equal(result.typescript, "MODULE_NOT_FOUND");
+	});
+
 	it("keeps the project's TypeScript 6", async () => {
 		const result = await loadTypeScript(createProject("six", "6.0.0"));
 
