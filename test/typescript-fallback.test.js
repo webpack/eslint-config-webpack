@@ -60,9 +60,9 @@ function createProject(name, version) {
 }
 
 /**
- * Install the fallback in a fresh process, then load `typescript` and two subpaths from `project`.
+ * Install the fallback in a fresh process, then load `typescript` and three subpaths from `project`.
  * @param {string} project project directory
- * @returns {Promise<Record<string, { version: string | null, compilerApi: boolean, sync: boolean } | string>>} what each request loaded, or its error code
+ * @returns {Promise<Record<string, { version: string | null, compilerApi: boolean, sync: boolean, json: boolean } | string>>} what each request loaded, or its error code
  */
 async function loadTypeScript(project) {
 	const script = `
@@ -73,7 +73,7 @@ import ${JSON.stringify(fallback)};
 const requireFrom = module.createRequire(path.join(${JSON.stringify(project)}, "index.js"));
 const result = {};
 
-for (const request of ["typescript", "typescript/lib/tsserverlibrary", "typescript/sync"]) {
+for (const request of ["typescript", "typescript/lib/tsserverlibrary", "typescript/lib/typesMap.json", "typescript/sync"]) {
 	try {
 		const loaded = requireFrom(request);
 
@@ -81,6 +81,7 @@ for (const request of ["typescript", "typescript/lib/tsserverlibrary", "typescri
 			version: loaded.version || null,
 			compilerApi: typeof loaded.createProgram === "function",
 			sync: loaded.sync === true,
+			json: typeof loaded.typesMap === "object",
 		};
 	} catch (error) {
 		result[request] = error.code;
@@ -109,6 +110,7 @@ describe("typescript fallback", { skip: !hasRegisterHooks }, () => {
 			version: result.typescript.version,
 			compilerApi: true,
 			sync: false,
+			json: false,
 		};
 
 		assert.match(bundled.version, /^6\.0\./);
@@ -116,7 +118,18 @@ describe("typescript fallback", { skip: !hasRegisterHooks }, () => {
 			typescript: bundled,
 			// typescript-eslint's project service loads it; TypeScript 7 doesn't export it
 			"typescript/lib/tsserverlibrary": bundled,
-			"typescript/sync": { version: null, compilerApi: false, sync: true },
+			"typescript/lib/typesMap.json": {
+				version: null,
+				compilerApi: false,
+				sync: false,
+				json: true,
+			},
+			"typescript/sync": {
+				version: null,
+				compilerApi: false,
+				sync: true,
+				json: false,
+			},
 		});
 	});
 
@@ -124,9 +137,20 @@ describe("typescript fallback", { skip: !hasRegisterHooks }, () => {
 		const result = await loadTypeScript(createProject("six", "6.0.0"));
 
 		assert.deepEqual(result, {
-			typescript: { version: "6.0.0", compilerApi: false, sync: false },
+			typescript: {
+				version: "6.0.0",
+				compilerApi: false,
+				sync: false,
+				json: false,
+			},
 			"typescript/lib/tsserverlibrary": "ERR_PACKAGE_PATH_NOT_EXPORTED",
-			"typescript/sync": { version: null, compilerApi: false, sync: true },
+			"typescript/lib/typesMap.json": "ERR_PACKAGE_PATH_NOT_EXPORTED",
+			"typescript/sync": {
+				version: null,
+				compilerApi: false,
+				sync: true,
+				json: false,
+			},
 		});
 	});
 
@@ -136,6 +160,7 @@ describe("typescript fallback", { skip: !hasRegisterHooks }, () => {
 		assert.deepEqual(result, {
 			typescript: "MODULE_NOT_FOUND",
 			"typescript/lib/tsserverlibrary": "MODULE_NOT_FOUND",
+			"typescript/lib/typesMap.json": "MODULE_NOT_FOUND",
 			"typescript/sync": "MODULE_NOT_FOUND",
 		});
 	});

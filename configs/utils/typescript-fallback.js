@@ -74,11 +74,14 @@ const resolve = (specifier, context, nextResolve) => {
 		}
 	}
 
+	const target = require.resolve(
+		`${FALLBACK}${specifier.slice("typescript".length)}`,
+	);
+
 	return {
-		url: pathToFileURL(
-			require.resolve(`${FALLBACK}${specifier.slice("typescript".length)}`),
-		).href,
-		format: "commonjs",
+		url: pathToFileURL(target).href,
+		// Such as `typescript/lib/typesMap.json`, which CommonJS would parse as JavaScript
+		format: target.endsWith(".json") ? "json" : "commonjs",
 		shortCircuit: true,
 	};
 };
