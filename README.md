@@ -41,9 +41,10 @@ export default defineConfig([
 typescript-eslint needs the compiler API of TypeScript 6, which TypeScript 7 no longer exposes.
 This config bundles TypeScript 6.0 in its own `node_modules`, so your `tsc` stays on TypeScript 7.
 
-Wherever a `typescript` request would load TypeScript 7 or newer in the ESLint process, it loads 6.0 instead: the bare `typescript`, and subpaths TypeScript 7 doesn't export, such as `typescript/lib/tsserverlibrary`.
+When this config, one of its dependencies (such as `typescript-eslint`) or a package they load requests `typescript` and would get TypeScript 7 or newer, it gets 6.0 instead: the bare `typescript`, and subpaths TypeScript 7 doesn't export, such as `typescript/lib/tsserverlibrary`.
 Subpaths TypeScript 7 exports, such as `typescript/sync`, still load TypeScript 7.
-Importing anything from this package installs the redirect, `typedCache` and `monomorphicCache` included. Other tools running in the same process see it too, except a `typescript` they loaded before this config, which Node.js keeps cached, and requests from worker threads that don't load this config themselves.
+Your own code and other tools keep loading your TypeScript 7, even in the ESLint process, unless they share a package this config loaded, which Node.js keeps as one instance.
+Worker threads that don't load this config themselves get no redirect.
 
 This needs Node.js 22.15 or newer (`module.registerHooks`).
 Import `eslint-config-webpack` before `typescript-eslint` in your ESLint config, so the redirect is in place before typescript-eslint loads.

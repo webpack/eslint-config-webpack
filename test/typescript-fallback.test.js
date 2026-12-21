@@ -57,13 +57,34 @@ function createProject(name, version) {
 		);
 	}
 
+	// `typescript-eslint` is a dependency of this config and loads `inner-dep`; `other-tool` isn't one
+	for (const [name, source] of [
+		[
+			"typescript-eslint",
+			'exports.load = (request) => require(request);\nexports.inner = require("inner-dep");\n',
+		],
+		["inner-dep", "exports.load = (request) => require(request);\n"],
+		["other-tool", "exports.load = (request) => require(request);\n"],
+	]) {
+		const directory = path.join(project, "node_modules", name);
+
+		fs.mkdirSync(directory, { recursive: true });
+		fs.writeFileSync(
+			path.join(directory, "package.json"),
+			JSON.stringify({ name, main: "index.js" }),
+		);
+		fs.writeFileSync(path.join(directory, "index.js"), source);
+	}
+
 	return project;
 }
 
+/** @typedef {{ version: string | null, compilerApi: boolean, sync: boolean, json: boolean } | string} Loaded */
+
 /**
- * Install the fallback in a fresh process, then load `typescript` and three subpaths from `project`.
+ * Install the fallback in a fresh process, then load `typescript` and three subpaths from each requester in `project`.
  * @param {string} project project directory
- * @returns {Promise<Record<string, { version: string | null, compilerApi: boolean, sync: boolean, json: boolean } | string>>} what each request loaded, or its error code
+ * @returns {Promise<Record<"project" | "config" | "transitive" | "other", Record<string, Loaded>>>} what each request loaded, or its error code
  */
 async function loadTypeScript(project) {
 	const script = `
@@ -72,20 +93,31 @@ import path from "node:path";
 import ${JSON.stringify(fallback)};
 
 const requireFrom = module.createRequire(path.join(${JSON.stringify(project)}, "index.js"));
+const typescriptEslint = requireFrom("typescript-eslint");
+const requesters = {
+	project: requireFrom,
+	config: typescriptEslint.load,
+	transitive: typescriptEslint.inner.load,
+	other: requireFrom("other-tool").load,
+};
 const result = {};
 
-for (const request of ["typescript", "typescript/lib/tsserverlibrary", "typescript/lib/typesMap.json", "typescript/sync"]) {
-	try {
-		const loaded = requireFrom(request);
+for (const [requester, load] of Object.entries(requesters)) {
+	result[requester] = {};
 
-		result[request] = {
-			version: loaded.version || null,
-			compilerApi: typeof loaded.createProgram === "function",
-			sync: loaded.sync === true,
-			json: typeof loaded.typesMap === "object",
-		};
-	} catch (error) {
-		result[request] = error.code;
+	for (const request of ["typescript", "typescript/lib/tsserverlibrary", "typescript/lib/typesMap.json", "typescript/sync"]) {
+		try {
+			const loaded = load(request);
+
+			result[requester][request] = {
+				version: loaded.version || null,
+				compilerApi: typeof loaded.createProgram === "function",
+				sync: loaded.sync === true,
+				json: typeof loaded.typesMap === "object",
+			};
+		} catch (error) {
+			result[requester][request] = error.code;
+		}
 	}
 }
 
@@ -104,18 +136,18 @@ console.log(JSON.stringify(result));
 const hasRegisterHooks =
 	typeof (await import("node:module")).default.registerHooks === "function";
 
+const SYNC = { version: null, compilerApi: false, sync: true, json: false };
+
 describe("typescript fallback", { skip: !hasRegisterHooks }, () => {
-	it("loads the bundled TypeScript 6.0 in place of TypeScript 7", async () => {
+	it("loads the bundled TypeScript 6.0 in place of TypeScript 7 for this config only", async () => {
 		const result = await loadTypeScript(createProject("seven", "7.1.2"));
 		const bundled = {
-			version: result.typescript.version,
+			version: result.config.typescript.version,
 			compilerApi: true,
 			sync: false,
 			json: false,
 		};
-
-		assert.match(bundled.version, /^6\.0\./);
-		assert.deepEqual(result, {
+		const redirected = {
 			typescript: bundled,
 			// typescript-eslint's project service loads it; TypeScript 7 doesn't export it
 			"typescript/lib/tsserverlibrary": bundled,
@@ -125,12 +157,26 @@ describe("typescript fallback", { skip: !hasRegisterHooks }, () => {
 				sync: false,
 				json: true,
 			},
-			"typescript/sync": {
-				version: null,
+			"typescript/sync": SYNC,
+		};
+		const untouched = {
+			typescript: {
+				version: "7.1.2",
 				compilerApi: false,
-				sync: true,
+				sync: false,
 				json: false,
 			},
+			"typescript/lib/tsserverlibrary": "ERR_PACKAGE_PATH_NOT_EXPORTED",
+			"typescript/lib/typesMap.json": "ERR_PACKAGE_PATH_NOT_EXPORTED",
+			"typescript/sync": SYNC,
+		};
+
+		assert.match(bundled.version, /^6\.0\./);
+		assert.deepEqual(result, {
+			project: untouched,
+			config: redirected,
+			transitive: redirected,
+			other: untouched,
 		});
 	});
 
@@ -143,13 +189,12 @@ describe("typescript fallback", { skip: !hasRegisterHooks }, () => {
 
 		const result = await loadTypeScript(project);
 
-		assert.equal(result.typescript, "MODULE_NOT_FOUND");
+		assert.equal(result.config.typescript, "MODULE_NOT_FOUND");
 	});
 
 	it("keeps the project's TypeScript 6", async () => {
 		const result = await loadTypeScript(createProject("six", "6.0.0"));
-
-		assert.deepEqual(result, {
+		const six = {
 			typescript: {
 				version: "6.0.0",
 				compilerApi: false,
@@ -158,23 +203,31 @@ describe("typescript fallback", { skip: !hasRegisterHooks }, () => {
 			},
 			"typescript/lib/tsserverlibrary": "ERR_PACKAGE_PATH_NOT_EXPORTED",
 			"typescript/lib/typesMap.json": "ERR_PACKAGE_PATH_NOT_EXPORTED",
-			"typescript/sync": {
-				version: null,
-				compilerApi: false,
-				sync: true,
-				json: false,
-			},
+			"typescript/sync": SYNC,
+		};
+
+		assert.deepEqual(result, {
+			project: six,
+			config: six,
+			transitive: six,
+			other: six,
 		});
 	});
 
 	it("does nothing without TypeScript", async () => {
 		const result = await loadTypeScript(createProject("none", undefined));
-
-		assert.deepEqual(result, {
+		const none = {
 			typescript: "MODULE_NOT_FOUND",
 			"typescript/lib/tsserverlibrary": "MODULE_NOT_FOUND",
 			"typescript/lib/typesMap.json": "MODULE_NOT_FOUND",
 			"typescript/sync": "MODULE_NOT_FOUND",
+		};
+
+		assert.deepEqual(result, {
+			project: none,
+			config: none,
+			transitive: none,
+			other: none,
 		});
 	});
 });
