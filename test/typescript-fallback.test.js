@@ -4,7 +4,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, describe, it } from "node:test";
-import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
@@ -15,9 +14,11 @@ const directory = fs.realpathSync(
 
 after(() => fs.rmSync(directory, { recursive: true, force: true }));
 
-const fallback = fileURLToPath(
-	new URL("../configs/utils/typescript-fallback.js", import.meta.url),
-);
+// A URL: on Windows, `import` refuses an absolute path such as `D:\\...`
+const fallback = new URL(
+	"../configs/utils/typescript-fallback.js",
+	import.meta.url,
+).href;
 
 /**
  * Create a project whose `typescript` exposes only its version and `typescript/sync`, as TypeScript 7 does.
