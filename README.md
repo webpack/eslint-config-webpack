@@ -287,6 +287,27 @@ the whole chain, so restoring a JSDoc that several classes deep an override
 inherits takes more than one `--fix` run — repeat it until the tree stops
 changing.
 
+#### `eslint --cache` with type information
+
+The rules that read types (`webpack/inherit-jsdoc`, `webpack/no-unnecessary-type-assertion` and `webpack/prefer-declaration-type`) depend on other files: when only a type in an imported file changes, `eslint --cache` would keep the old result of the files that use it. `typedCache()` fixes that the same way `monomorphicCache()` does:
+
+1. While linting, each of these rules writes, once per TypeScript program, the files the program read and its `tsconfig.json`, to `node_modules/.cache/eslint-config-webpack/types` (or `cacheDirectory`). Without `typedCache()` in the config, it writes nothing.
+2. On every run, `typedCache()` reads them and gives the files matching `files` one setting with the hash of the current content of every recorded file.
+3. So when any of them changes, every typed file is linted again; an unchanged project keeps every cached result.
+
+```js
+import { defineConfig } from "eslint/config";
+import config, { typedCache } from "eslint-config-webpack";
+
+export default defineConfig([
+	config,
+	// ...
+	...typedCache({ cwd: import.meta.dirname, files: ["lib/**/*.js"] }),
+]);
+```
+
+Spread it last, with `cwd` set to the directory of the config file and `files` set to the files linted with type information (by default, every file). The first run writes the records and the second run lints every typed file once more, as the setting appears. A file a program failed to resolve is not recorded, so creating it is not seen until a recorded file changes.
+
 [npm]: https://img.shields.io/npm/v/eslint-config-webpack.svg
 [npm-url]: https://npmjs.com/package/eslint-config-webpack
 [test]: https://github.com/webpack/eslint-config-webpack/actions/workflows/test.yml/badge.svg

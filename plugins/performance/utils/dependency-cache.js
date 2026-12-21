@@ -145,6 +145,50 @@ const readRecords = (cacheDirectory) => {
 };
 
 /**
+ * Creates a function that hashes file contents, reading each file once.
+ * @returns {(file: string) => string} the hash of a file's content, or `-` when it cannot be read
+ */
+const createFileHasher = () => {
+	/** @type {Map<string, string>} */
+	const fileHashes = new Map();
+
+	return (file) => {
+		let hash = fileHashes.get(file);
+
+		if (hash === undefined) {
+			try {
+				hash = crypto
+					.createHash("sha1")
+					.update(fs.readFileSync(file))
+					.digest("hex");
+			} catch {
+				hash = "-";
+			}
+
+			fileHashes.set(file, hash);
+		}
+
+		return hash;
+	};
+};
+
+/**
+ * Adds the current state of a record's dependencies to a hash.
+ * @param {crypto.Hash} hash the hash to update
+ * @param {DependencyRecord} record the record
+ * @param {(file: string) => string} hashFile hashes a file's content
+ */
+const hashRecord = (hash, record, hashFile) => {
+	for (const file of record.files) {
+		hash.update(`${file}\0${hashFile(file)}\n`);
+	}
+
+	for (const file of record.missing) {
+		hash.update(`${file}\0${fs.existsSync(file) ? "+" : "-"}\n`);
+	}
+};
+
+/**
  * Escapes a path for a glob pattern.
  * @param {string} value relative path
  * @returns {string} pattern that matches only that path
@@ -179,31 +223,7 @@ const monomorphicCache = (options = {}) => {
 		},
 	];
 
-	/** @type {Map<string, string>} */
-	const fileHashes = new Map();
-
-	/**
-	 * @param {string} file dependency
-	 * @returns {string} hash of its content, or `-` when it cannot be read
-	 */
-	const hashFile = (file) => {
-		let hash = fileHashes.get(file);
-
-		if (hash === undefined) {
-			try {
-				hash = crypto
-					.createHash("sha1")
-					.update(fs.readFileSync(file))
-					.digest("hex");
-			} catch {
-				hash = "-";
-			}
-
-			fileHashes.set(file, hash);
-		}
-
-		return hash;
-	};
+	const hashFile = createFileHasher();
 
 	for (const record of readRecords(cacheDirectory)) {
 		const relative = path.relative(cwd, record.file);
@@ -218,14 +238,7 @@ const monomorphicCache = (options = {}) => {
 
 		const hash = crypto.createHash("sha1");
 
-		for (const file of record.files) {
-			hash.update(`${file}\0${hashFile(file)}\n`);
-		}
-
-		for (const file of record.missing) {
-			hash.update(`${file}\0${fs.existsSync(file) ? "+" : "-"}\n`);
-		}
-
+		hashRecord(hash, record, hashFile);
 		configs.push({
 			name: `performance/monomorphic-class-shape/cache/${relative}`,
 			files: [escapeGlob(relative.split(path.sep).join("/"))],
@@ -239,7 +252,10 @@ const monomorphicCache = (options = {}) => {
 export {
 	CACHE_DIRECTORY_SETTING,
 	DEPENDENCIES_SETTING,
+	createFileHasher,
 	defaultCacheDirectory,
+	hashRecord,
 	monomorphicCache,
+	readRecords,
 	writeRecord,
 };

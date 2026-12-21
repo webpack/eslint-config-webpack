@@ -2,6 +2,8 @@
 /** @typedef {import("eslint").Rule.Fix} Fix */
 /** @import { MethodDefinition } from "estree" */
 
+import { recordProgram } from "../utils/type-cache.js";
+
 // The TypeScript AST is reached through the parser services, which type them as
 // `unknown` outside a TypeScript-aware parser.
 // eslint-disable-next-line jsdoc/reject-any-type
@@ -91,6 +93,8 @@ export const rule = {
 	create(context) {
 		const { sourceCode } = context;
 		const services = sourceCode.parserServices;
+
+		recordProgram(context);
 
 		if (!services || !services.program || !services.esTreeNodeToTSNodeMap) {
 			return {};
