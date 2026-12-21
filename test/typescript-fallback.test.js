@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, describe, it } from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
@@ -14,25 +15,91 @@ const directory = fs.realpathSync(
 
 after(() => fs.rmSync(directory, { recursive: true, force: true }));
 
-// A URL: on Windows, `import` refuses an absolute path such as `D:\...`
-const fallback = new URL(
-	"../configs/utils/typescript-fallback.js",
-	import.meta.url,
-).href;
+const source = fileURLToPath(
+	new URL("../configs/utils/typescript-fallback.js", import.meta.url),
+);
+const bundled = fs.realpathSync(
+	fileURLToPath(new URL("../node_modules/typescript6", import.meta.url)),
+);
+
+const LOAD = "exports.load = (request) => require(request);\n";
 
 /**
- * Create a project whose `typescript` exposes only its version and `typescript/sync`, as TypeScript 7 does.
+ * @param {string} directory package directory
+ * @param {string} name package name
+ * @param {string} code its `index.js`
+ */
+function writePackage(directory, name, code) {
+	fs.mkdirSync(directory, { recursive: true });
+	fs.writeFileSync(
+		path.join(directory, "package.json"),
+		JSON.stringify({ name, main: "index.js" }),
+	);
+	fs.writeFileSync(path.join(directory, "index.js"), code);
+}
+
+/**
+ * Create a project with this config installed and a `typescript` that exposes only its version and `typescript/sync`, as TypeScript 7 does.
  * @param {string} name project directory name
  * @param {string | undefined} version installed `typescript` version, `undefined` for none
  * @returns {string} project directory
  */
 function createProject(name, version) {
 	const project = path.join(directory, name);
+	const modules = path.join(project, "node_modules");
+	const config = path.join(modules, "eslint-config-webpack");
 
-	fs.mkdirSync(path.join(project, "node_modules"), { recursive: true });
+	fs.mkdirSync(path.join(config, "configs", "utils"), { recursive: true });
+	fs.writeFileSync(
+		path.join(project, "package.json"),
+		JSON.stringify({ name }),
+	);
+	fs.writeFileSync(
+		path.join(config, "package.json"),
+		JSON.stringify({
+			name: "eslint-config-webpack",
+			type: "module",
+			dependencies: {
+				"linked-dep": "*",
+				"typescript-eslint": "*",
+				typescript6: "*",
+			},
+		}),
+	);
+	fs.copyFileSync(
+		source,
+		path.join(config, "configs", "utils", "typescript-fallback.js"),
+	);
+	// A junction needs no rights on Windows
+	fs.symlinkSync(bundled, path.join(modules, "typescript6"), "junction");
+
+	// This config's `typescript-eslint` loads `inner-dep`; `other-tool` has its own copy
+	writePackage(
+		path.join(modules, "typescript-eslint"),
+		"typescript-eslint",
+		`${LOAD}exports.inner = require("inner-dep");\n`,
+	);
+	writePackage(path.join(modules, "inner-dep"), "inner-dep", LOAD);
+	writePackage(
+		path.join(modules, "other-tool"),
+		"other-tool",
+		`${LOAD}exports.copy = require("typescript-eslint");\n`,
+	);
+	writePackage(
+		path.join(modules, "other-tool", "node_modules", "typescript-eslint"),
+		"typescript-eslint",
+		LOAD,
+	);
+	// A workspace package linked into `node_modules`, which Node.js reports by its real path
+	writePackage(path.join(project, "workspace"), "linked-dep", LOAD);
+	fs.symlinkSync(
+		path.join(project, "workspace"),
+		path.join(modules, "linked-dep"),
+		"junction",
+	);
 
 	if (version) {
-		const typescript = path.join(project, "node_modules", "typescript");
+		const typescript = path.join(modules, "typescript");
 
 		fs.mkdirSync(path.join(typescript, "lib"), { recursive: true });
 		fs.writeFileSync(
@@ -57,25 +124,6 @@ function createProject(name, version) {
 		);
 	}
 
-	// `typescript-eslint` is a dependency of this config and loads `inner-dep`; `other-tool` isn't one
-	for (const [name, source] of [
-		[
-			"typescript-eslint",
-			'exports.load = (request) => require(request);\nexports.inner = require("inner-dep");\n',
-		],
-		["inner-dep", "exports.load = (request) => require(request);\n"],
-		["other-tool", "exports.load = (request) => require(request);\n"],
-	]) {
-		const directory = path.join(project, "node_modules", name);
-
-		fs.mkdirSync(directory, { recursive: true });
-		fs.writeFileSync(
-			path.join(directory, "package.json"),
-			JSON.stringify({ name, main: "index.js" }),
-		);
-		fs.writeFileSync(path.join(directory, "index.js"), source);
-	}
-
 	return project;
 }
 
@@ -84,21 +132,36 @@ function createProject(name, version) {
 /**
  * Install the fallback in a fresh process, then load `typescript` and three subpaths from each requester in `project`.
  * @param {string} project project directory
- * @returns {Promise<Record<"project" | "config" | "transitive" | "other", Record<string, Loaded>>>} what each request loaded, or its error code
+ * @returns {Promise<Record<"project" | "config" | "transitive" | "linked" | "other" | "otherCopy", Record<string, Loaded>>>} what each request loaded, or its error code
  */
 async function loadTypeScript(project) {
+	// The import takes a URL: on Windows, `import` refuses an absolute path such as `D:\...`
 	const script = `
 import module from "node:module";
 import path from "node:path";
-import ${JSON.stringify(fallback)};
+import ${JSON.stringify(
+		pathToFileURL(
+			path.join(
+				project,
+				"node_modules",
+				"eslint-config-webpack",
+				"configs",
+				"utils",
+				"typescript-fallback.js",
+			),
+		).href,
+	)};
 
 const requireFrom = module.createRequire(path.join(${JSON.stringify(project)}, "index.js"));
 const typescriptEslint = requireFrom("typescript-eslint");
+const otherTool = requireFrom("other-tool");
 const requesters = {
 	project: requireFrom,
 	config: typescriptEslint.load,
 	transitive: typescriptEslint.inner.load,
-	other: requireFrom("other-tool").load,
+	linked: requireFrom("linked-dep").load,
+	other: otherTool.load,
+	otherCopy: otherTool.copy.load,
 };
 const result = {};
 
@@ -176,7 +239,10 @@ describe("typescript fallback", { skip: !hasRegisterHooks }, () => {
 			project: untouched,
 			config: redirected,
 			transitive: redirected,
+			linked: redirected,
 			other: untouched,
+			// Same name as this config's dependency, but another install
+			otherCopy: untouched,
 		});
 	});
 
@@ -210,7 +276,9 @@ describe("typescript fallback", { skip: !hasRegisterHooks }, () => {
 			project: six,
 			config: six,
 			transitive: six,
+			linked: six,
 			other: six,
+			otherCopy: six,
 		});
 	});
 
@@ -227,7 +295,9 @@ describe("typescript fallback", { skip: !hasRegisterHooks }, () => {
 			project: none,
 			config: none,
 			transitive: none,
+			linked: none,
 			other: none,
+			otherCopy: none,
 		});
 	});
 });

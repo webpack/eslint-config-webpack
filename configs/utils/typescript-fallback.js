@@ -18,60 +18,78 @@ const FIRST_UNSUPPORTED_MAJOR = 7;
 /** TypeScript 6.0, bundled so its `tsc` can't replace the project's in `node_modules/.bin` */
 const FALLBACK = "typescript6";
 
-const NODE_MODULES = `${path.sep}node_modules${path.sep}`;
-
-const ROOT = fileURLToPath(new URL("../../", import.meta.url)).slice(0, -1);
-
-/** @type {{ name: string, dependencies: Record<string, string> }} */
-const manifest = JSON.parse(
-	fs.readFileSync(path.join(ROOT, "package.json"), "utf8"),
-);
-
-/** Package names whose requests get the redirect, wherever they are installed */
-const ownedNames = new Set([
-	manifest.name,
-	...Object.keys(manifest.dependencies),
-]);
-
-/** Directories of packages that an owned package loaded, such as `ts-api-utils` */
-const ownedDirectories = new Set();
-
-/** @typedef {{ directory: string, name: string }} Package */
+/** @type {Map<string, string | null>} */
+const packageRootByDirectory = new Map();
 
 /**
- * @param {string | undefined} url URL of a requesting or resolved module
- * @returns {Package | undefined} its package, `undefined` outside any
+ * @param {string} directory directory of a module
+ * @returns {string | null} the closest directory with a named `package.json`, `null` outside any
  */
-const packageOf = (url) => {
-	if (!url || !url.startsWith("file:")) return;
+const packageRootOf = (directory) => {
+	let result = packageRootByDirectory.get(directory);
 
-	const file = fileURLToPath(url);
-	const index = file.lastIndexOf(NODE_MODULES);
+	if (result === undefined) {
+		let name;
 
-	if (index === -1) {
-		// This package's own checkout, as in development
-		return file.startsWith(ROOT + path.sep)
-			? { directory: ROOT, name: manifest.name }
-			: undefined;
+		try {
+			({ name } = JSON.parse(
+				fs.readFileSync(path.join(directory, "package.json"), "utf8"),
+			));
+		} catch {
+			// No or unreadable `package.json`: look further up
+		}
+
+		const parent = path.dirname(directory);
+
+		// A nameless `package.json`, such as `{ "type": "module" }` in `dist`, is no package root
+		result = name
+			? directory
+			: parent === directory
+				? null
+				: packageRootOf(parent);
+		packageRootByDirectory.set(directory, result);
 	}
 
-	const start = index + NODE_MODULES.length;
-	const parts = file.slice(start).split(path.sep);
-	const length = parts[0].startsWith("@") ? 2 : 1;
-
-	return {
-		directory: file.slice(0, start) + parts.slice(0, length).join(path.sep),
-		name: parts.slice(0, length).join("/"),
-	};
+	return result;
 };
 
 /**
- * @param {Package | undefined} pkg a requester's package
- * @returns {boolean} `true` when this config loaded it, directly or through its dependencies
+ * @param {string | undefined} url URL of a requesting or resolved module
+ * @returns {string | null} the root directory of its package, `null` outside any
  */
-const isOwned = (pkg) =>
-	pkg !== undefined &&
-	(ownedNames.has(pkg.name) || ownedDirectories.has(pkg.directory));
+const packageRootOfUrl = (url) =>
+	url && url.startsWith("file:")
+		? packageRootOf(path.dirname(fileURLToPath(url)))
+		: null;
+
+const ROOT = fs.realpathSync(fileURLToPath(new URL("../../", import.meta.url)));
+
+/** @type {{ dependencies: Record<string, string> }} */
+const { dependencies } = JSON.parse(
+	fs.readFileSync(path.join(ROOT, "package.json"), "utf8"),
+);
+
+/**
+ * Real root directories of this package, the dependencies it resolves and the packages
+ * those load, such as `ts-api-utils`; other installs of the same names stay out.
+ * @type {Set<string>}
+ */
+const ownedRoots = new Set([ROOT]);
+
+for (const name of Object.keys(dependencies)) {
+	// Node.js's lookup, without `exports`, which may hide `package.json`
+	for (let directory = ROOT; ; directory = path.dirname(directory)) {
+		const candidate = path.join(directory, "node_modules", name);
+
+		if (fs.existsSync(path.join(candidate, "package.json"))) {
+			// Real path, as Node.js reports a linked workspace package
+			ownedRoots.add(fs.realpathSync(candidate));
+			break;
+		}
+
+		if (path.dirname(directory) === directory) break;
+	}
+}
 
 /** @type {Map<string, boolean>} */
 const unsupportedByManifest = new Map();
@@ -102,15 +120,17 @@ const isUnsupported = (manifestUrl) => {
  * @type {import("node:module").ResolveHookSync}
  */
 const resolve = (specifier, context, nextResolve) => {
-	if (!isOwned(packageOf(context.parentURL))) {
+	const requester = packageRootOfUrl(context.parentURL);
+
+	if (requester === null || !ownedRoots.has(requester)) {
 		return nextResolve(specifier, context);
 	}
 
 	if (specifier !== "typescript" && !specifier.startsWith("typescript/")) {
 		const result = nextResolve(specifier, context);
-		const resolved = packageOf(result.url);
+		const resolved = packageRootOfUrl(result.url);
 
-		if (resolved) ownedDirectories.add(resolved.directory);
+		if (resolved !== null) ownedRoots.add(resolved);
 
 		return result;
 	}
