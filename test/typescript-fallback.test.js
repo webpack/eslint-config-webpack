@@ -14,7 +14,7 @@ const directory = fs.realpathSync(
 
 after(() => fs.rmSync(directory, { recursive: true, force: true }));
 
-// A URL: on Windows, `import` refuses an absolute path such as `D:\\...`
+// A URL: on Windows, `import` refuses an absolute path such as `D:\...`
 const fallback = new URL(
 	"../configs/utils/typescript-fallback.js",
 	import.meta.url,
