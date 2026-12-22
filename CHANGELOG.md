@@ -1,5 +1,13 @@
 # Changelog
 
+## 5.5.0
+
+### Minor Changes
+
+- Add `typedCache()`, which makes `eslint --cache` lint typed files again when a file their TypeScript program read changes. (by [@alexander-akait](https://github.com/alexander-akait) in [#264](https://github.com/webpack/eslint-config-webpack/pull/264))
+
+- Lint with a bundled TypeScript 6.0 when the project installs TypeScript 7, whose compiler API typescript-eslint can't use yet. (by [@alexander-akait](https://github.com/alexander-akait) in [#265](https://github.com/webpack/eslint-config-webpack/pull/265))
+
 ## 5.4.0
 
 ### Minor Changes
