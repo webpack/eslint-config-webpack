@@ -36,6 +36,19 @@ export default defineConfig([
 ]);
 ```
 
+### TypeScript 7
+
+typescript-eslint needs the compiler API of TypeScript 6, which TypeScript 7 no longer exposes.
+This config bundles TypeScript 6.0 in its own `node_modules`, so your `tsc` stays on TypeScript 7.
+
+When this config, the install of a dependency it resolves (such as `typescript-eslint`, linked workspace packages included) or a package they load requests `typescript` and would get TypeScript 7 or newer, it gets 6.0 instead: the bare `typescript`, and subpaths TypeScript 7 doesn't export, such as `typescript/lib/tsserverlibrary`.
+Subpaths TypeScript 7 exports, such as `typescript/sync`, still load TypeScript 7.
+Your own code and other tools, including their own installs of the same packages, keep loading your TypeScript 7, even in the ESLint process, unless they share an install this config loaded.
+Worker threads that don't load this config themselves get no redirect.
+
+This needs Node.js 22.15 or newer (`module.registerHooks`).
+Import `eslint-config-webpack` before `typescript-eslint` in your ESLint config, so the redirect is in place before typescript-eslint loads.
+
 ### Prettier
 
 The recommended config does not run Prettier: formatting every file again

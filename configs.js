@@ -1,3 +1,5 @@
+// Runs first: it must redirect `typescript` before typescript-eslint loads it
+import "./configs/utils/typescript-fallback.js";
 import { globalIgnores } from "eslint/config";
 import semver from "semver";
 import configs from "./configs/index.js";
