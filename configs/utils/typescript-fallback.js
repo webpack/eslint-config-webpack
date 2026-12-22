@@ -130,7 +130,10 @@ const resolve = (specifier, context, nextResolve) => {
 		const result = nextResolve(specifier, context);
 		const resolved = packageRootOfUrl(result.url);
 
-		if (resolved !== null) ownedRoots.add(resolved);
+		// By name only: ESLint imports each config file by URL, and its project isn't ours
+		if (resolved !== null && !/^(?:\.|\/|[a-z][a-z\d+.-]*:)/i.test(specifier)) {
+			ownedRoots.add(resolved);
+		}
 
 		return result;
 	}

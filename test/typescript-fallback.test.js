@@ -73,11 +73,16 @@ function createProject(name, version) {
 	// A junction needs no rights on Windows
 	fs.symlinkSync(bundled, path.join(modules, "typescript6"), "junction");
 
+	// The project's own files, which ESLint loads by URL and others by path
+	for (const file of ["by-url.cjs", "by-path.cjs"]) {
+		fs.writeFileSync(path.join(project, file), LOAD);
+	}
+
 	// This config's `typescript-eslint` loads `inner-dep`; `other-tool` has its own copy
 	writePackage(
 		path.join(modules, "typescript-eslint"),
 		"typescript-eslint",
-		`${LOAD}exports.inner = require("inner-dep");\n`,
+		`${LOAD}exports.inner = require("inner-dep");\nexports.importUrl = (url) => import(url);\n`,
 	);
 	writePackage(path.join(modules, "inner-dep"), "inner-dep", LOAD);
 	writePackage(
@@ -132,13 +137,14 @@ function createProject(name, version) {
 /**
  * Install the fallback in a fresh process, then load `typescript` and three subpaths from each requester in `project`.
  * @param {string} project project directory
- * @returns {Promise<Record<"project" | "config" | "transitive" | "linked" | "other" | "otherCopy", Record<string, Loaded>>>} what each request loaded, or its error code
+ * @returns {Promise<Record<"byUrl" | "byPath" | "project" | "config" | "transitive" | "linked" | "other" | "otherCopy", Record<string, Loaded>>>} what each request loaded, or its error code
  */
 async function loadTypeScript(project) {
 	// The import takes a URL: on Windows, `import` refuses an absolute path such as `D:\...`
 	const script = `
 import module from "node:module";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import ${JSON.stringify(
 		pathToFileURL(
 			path.join(
@@ -155,7 +161,11 @@ import ${JSON.stringify(
 const requireFrom = module.createRequire(path.join(${JSON.stringify(project)}, "index.js"));
 const typescriptEslint = requireFrom("typescript-eslint");
 const otherTool = requireFrom("other-tool");
+const projectFile = (name) => path.join(${JSON.stringify(project)}, name);
+const byUrl = await typescriptEslint.importUrl(pathToFileURL(projectFile("by-url.cjs")).href);
 const requesters = {
+	byUrl: byUrl.default.load,
+	byPath: typescriptEslint.load(projectFile("by-path.cjs")).load,
 	project: requireFrom,
 	config: typescriptEslint.load,
 	transitive: typescriptEslint.inner.load,
@@ -236,6 +246,9 @@ describe("typescript fallback", { skip: !hasRegisterHooks }, () => {
 
 		assert.match(bundled.version, /^6\.0\./);
 		assert.deepEqual(result, {
+			// Loaded by this config's dependency, yet still the project's own
+			byUrl: untouched,
+			byPath: untouched,
 			project: untouched,
 			config: redirected,
 			transitive: redirected,
@@ -273,6 +286,8 @@ describe("typescript fallback", { skip: !hasRegisterHooks }, () => {
 		};
 
 		assert.deepEqual(result, {
+			byUrl: six,
+			byPath: six,
 			project: six,
 			config: six,
 			transitive: six,
@@ -292,6 +307,8 @@ describe("typescript fallback", { skip: !hasRegisterHooks }, () => {
 		};
 
 		assert.deepEqual(result, {
+			byUrl: none,
+			byPath: none,
 			project: none,
 			config: none,
 			transitive: none,
