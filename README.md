@@ -196,7 +196,7 @@ Spread it last in `eslint.config.js`, with `cwd` set to the directory of the con
 
 ### Webpack-specific configs
 
-Three opt-in configs cover conventions only webpack's own repositories need.
+Four opt-in configs cover conventions only webpack's own repositories need.
 They are not part of `recommended` — extend them explicitly:
 
 ```js
