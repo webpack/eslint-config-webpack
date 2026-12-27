@@ -8,6 +8,7 @@ import getJsonFile from "./configs/utils/get-json-file.js";
 import isJestInstalled from "./configs/utils/is-jest-installed.js";
 import ignorePaths from "./ignore-paths.js";
 
+/** @type {{ type?: string, engines?: { node?: string } } | null} */
 const packageJson = getJsonFile("package.json");
 const isModule =
 	packageJson !== null &&
@@ -19,17 +20,27 @@ const isModule =
  * @returns {import("eslint").Linter.Config} javascript configuration
  */
 function getJavascriptConfig() {
-	if (!packageJson.engines || !packageJson.engines.node) {
+	const nodeRange = packageJson?.engines?.node;
+	if (typeof nodeRange !== "string" || !nodeRange) {
 		return configs["javascript/recommended"];
 	}
 
-	const nodeRange = packageJson.engines.node;
-	const minVersion = semver.minVersion(nodeRange);
+	let minVersion;
+	try {
+		minVersion = semver.minVersion(nodeRange);
+		// eslint-disable-next-line unicorn/prefer-optional-catch-binding
+	} catch (_err) {
+		return configs["javascript/recommended"];
+	}
+
+	if (!minVersion) {
+		return configs["javascript/recommended"];
+	}
 
 	// Node 6 has Array#includes (from 6.5) but never gained the `**` operator,
 	// so it doesn't map cleanly to a single ES year — handle it inline.
 	// https://node.green/
-	if (minVersion && minVersion.major === 6) {
+	if (minVersion.major === 6) {
 		const base = configs["javascript/es2016"];
 		return {
 			...base,
@@ -40,7 +51,7 @@ function getJavascriptConfig() {
 		};
 	}
 
-	const esVersion = getEsVersionFromNode(nodeRange);
+	const esVersion = getEsVersionFromNode(minVersion);
 
 	if (esVersion === undefined) {
 		return configs["javascript/recommended"];

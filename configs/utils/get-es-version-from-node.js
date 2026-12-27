@@ -50,32 +50,11 @@ const ranges = [
 ];
 
 /**
- * Resolves the highest ES version every Node release matched by
- * `nodeRange` fully supports.
- *
- * Returns `undefined` when the lower bound is older than our oldest entry
- * (Node 7.0), so callers can apply project-specific fallbacks — for example
- * Node 6, which has `Array#includes` (from 6.5) but never gained the `**`
- * operator and so doesn't map cleanly to a single ES year.
- * @param {string} nodeRange a semver range, typically `package.json#engines.node`
- * @returns {EsVersion | undefined} matching ES version, or `undefined`
+ * Resolves the highest ES version supported by the minimum Node release.
+ * @param {semver.SemVer} minVersion minimum Node version allowed by engines.node
+ * @returns {EsVersion | undefined} matching ES version, or undefined for older releases
  */
-function getEsVersionFromNode(nodeRange) {
-	// `semver.minVersion` throws on unparseable input. Guard against a
-	// malformed `engines.node` so loading the ESLint config never crashes
-	// the consuming project — we just fall back to the caller's default.
-	let minVersion;
-	try {
-		minVersion = semver.minVersion(nodeRange);
-		// eslint-disable-next-line unicorn/prefer-optional-catch-binding
-	} catch (_err) {
-		return undefined;
-	}
-
-	if (!minVersion) {
-		return undefined;
-	}
-
+function getEsVersionFromNode(minVersion) {
 	for (const { range, esVersion } of ranges) {
 		if (semver.satisfies(minVersion, range)) {
 			return esVersion;
